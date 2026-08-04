@@ -1,0 +1,58 @@
+machine:
+  work_area:
+    x_mm: 59.0
+    y_mm: 59.0
+  units: "mm"
+  feed_rate_mm_per_min: 500        # calibration (slow, precise)
+  travel_feed_rate_mm_per_min: 1500  # rapid travel between points
+  safe_z_mm: 5.0                    # raise before every X/Y move
+
+serial:
+  port: "/dev/tty.usbserial-XXXX"   # override with --port on CLI
+  baudrate: 115200
+  timeout_seconds: 5
+
+startup:
+  home_first: true                  # $H before any moves
+  wake_delay_seconds: 2             # GRBL wake-up
+  init_gcode:
+    - "G21"                         # mm units
+    - "G90"                         # absolute positioning
+
+# The 4 calibration elements on a 59x59 grid.
+# 10mm margin from each edge; corners of an inner 39x39 square.
+elements:
+  - name: "front-left"
+    target_x_mm: 10.0
+    target_y_mm: 10.0
+    fix_action:
+      wait_for_operator: true
+      command: null                 # optional: "M62 P0" to fire solenoid, etc.
+
+  - name: "front-right"
+    target_x_mm: 49.0
+    target_y_mm: 10.0
+    fix_action:
+      wait_for_operator: true
+      command: null
+
+  - name: "back-right"
+    target_x_mm: 49.0
+    target_y_mm: 49.0
+    fix_action:
+      wait_for_operator: true
+      command: null
+
+  - name: "back-left"
+    target_x_mm: 10.0
+    target_y_mm: 49.0
+    fix_action:
+      wait_for_operator: true
+      command: null
+
+finish:
+  return_to_origin: true            # G0 X0 Y0 after all elements calibrated
+
+output:
+  log_file: "logs/calibration.log"
+  positions_file: "output/positions.json"

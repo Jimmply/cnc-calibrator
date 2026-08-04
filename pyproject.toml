@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cnc-calibrator"
+version = "0.1.0"
+description = "4-element step-by-step calibration wizard for a GRBL CNC (60x60 mm work area)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Dmitry Shurkhai", email = "etozhejimmy@gmail.com" }]
+keywords = ["cnc", "grbl", "calibration", "manufacturing", "serial"]
+dependencies = [
+    "pyserial>=3.5",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"

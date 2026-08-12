@@ -13,7 +13,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from calibrator import Calibrator, Element, MachineConfig  # noqa: E402
+from calibrator import Calibrator, Element, EncoderConfig, MachineConfig  # noqa: E402
+from encoder import SerialEncoder, SimulatedEncoder  # noqa: E402
 from grbl import GrblController  # noqa: E402
 from simulator import SimulatedGrblSerial  # noqa: E402
 
@@ -38,6 +39,33 @@ def build_machine_config(cfg: dict) -> MachineConfig:
         home_first=bool(cfg["startup"]["home_first"]),
         return_to_origin=bool(cfg["finish"]["return_to_origin"]),
     )
+
+
+def build_encoder(cfg: dict, simulate_hardware: bool):
+    enc_cfg = cfg.get("encoder", {})
+    if not enc_cfg.get("enabled", False):
+        return None, EncoderConfig(enabled=False)
+    ec = EncoderConfig(
+        enabled=True,
+        tolerance_mm=float(enc_cfg["tolerance_mm"]),
+        action_on_out_of_tolerance=enc_cfg.get("action_on_out_of_tolerance", "warn"),
+    )
+    enc_type = enc_cfg.get("type", "simulated")
+    if enc_type == "simulated" or simulate_hardware:
+        s = enc_cfg.get("simulated", {})
+        logger.info("using SimulatedEncoder (noise_std=%.4f mm)", s.get("noise_std_mm", 0.02))
+        return SimulatedEncoder(
+            noise_std_mm=float(s.get("noise_std_mm", 0.02)),
+            drift_x_mm=float(s.get("drift_x_mm", 0.0)),
+            drift_y_mm=float(s.get("drift_y_mm", 0.0)),
+            seed=s.get("seed", 42),
+        ), ec
+    if enc_type == "serial":
+        s = enc_cfg["serial"]
+        logger.info("using SerialEncoder at %s @ %d", s["port"], s["baudrate"])
+        return SerialEncoder(port=s["port"], baudrate=int(s["baudrate"]),
+                             timeout=float(s.get("timeout_seconds", 2.0))), ec
+    raise ValueError(f"unknown encoder type: {enc_type!r}")
 
 
 def build_elements(cfg: dict) -> list[Element]:
@@ -98,6 +126,7 @@ def main() -> int:
 
     ser = open_serial(cfg, args.port, args.simulate)
     controller = GrblController(ser, wake_delay_seconds=cfg["startup"]["wake_delay_seconds"])
+    encoder, encoder_config = build_encoder(cfg, simulate_hardware=args.simulate)
 
     # Wire Ctrl+C to GRBL soft-reset instead of Python exception
     def emergency_stop(_sig, _frame):
@@ -108,11 +137,14 @@ def main() -> int:
             sys.exit(130)
     signal.signal(signal.SIGINT, emergency_stop)
 
-    calibrator = Calibrator(controller, machine, elements)
+    calibrator = Calibrator(controller, machine, elements,
+                            encoder=encoder, encoder_config=encoder_config)
     try:
         results = calibrator.run()
     finally:
         controller.close()
+        if encoder is not None:
+            encoder.close()
 
     out_path = REPO_ROOT / cfg["output"]["positions_file"]
     calibrator.save_results(out_path)
@@ -122,9 +154,12 @@ def main() -> int:
     print("=" * 60)
     for r in results:
         d = r.to_dict()
+        grbl = d["grbl_reported"]
+        enc = d["encoder_measured"]
+        enc_str = (f"enc=({enc['x_mm']:>6.2f},{enc['y_mm']:>6.2f})"
+                   f" {'OK ' if d['within_tolerance'] else 'OOT'}" if enc else "enc=disabled")
         print(f"  {d['element']:<15}  target=({d['target']['x_mm']:>6.2f},{d['target']['y_mm']:>6.2f})  "
-              f"actual=({d['actual']['x_mm']:>6.2f},{d['actual']['y_mm']:>6.2f})  "
-              f"delta=({d['delta_mm']['x']:+.3f},{d['delta_mm']['y']:+.3f})")
+              f"grbl=({grbl['x_mm']:>6.2f},{grbl['y_mm']:>6.2f})  {enc_str}")
     print("=" * 60 + "\n")
     return 0
 

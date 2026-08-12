@@ -45,8 +45,8 @@ def test_full_run_visits_all_four_elements_and_returns_home():
     results = cal.run()
     assert len(results) == 4
     for r in results:
-        assert abs(r.actual_x - r.target_x) < 1e-3
-        assert abs(r.actual_y - r.target_y) < 1e-3
+        assert abs(r.grbl_x - r.target_x) < 1e-3
+        assert abs(r.grbl_y - r.target_y) < 1e-3
 
 
 def test_rejects_target_outside_work_area():

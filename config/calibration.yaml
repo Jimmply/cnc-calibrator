@@ -53,6 +53,25 @@ elements:
 finish:
   return_to_origin: true            # G0 X0 Y0 after all elements calibrated
 
+# Closed-loop verification: an external encoder independently measures the
+# real (X, Y) after each move and compares against what GRBL commanded.
+# Set enabled: false to skip. Set type: "serial" and fill in serial.* to use
+# a real encoder that speaks the simple "X,Y\n" protocol.
+encoder:
+  enabled: true
+  type: "simulated"                 # "simulated" | "serial"
+  tolerance_mm: 0.05                # max allowed |GRBL - encoder| on each axis
+  action_on_out_of_tolerance: "warn"  # "warn" | "abort" | "prompt"
+  simulated:
+    noise_std_mm: 0.02              # gaussian noise added to hint position
+    drift_x_mm: 0.0                 # systematic offset (simulate miscalibration)
+    drift_y_mm: 0.0
+    seed: 42
+  serial:
+    port: "/dev/tty.usbserial-YYYY"
+    baudrate: 9600
+    timeout_seconds: 2.0
+
 output:
   log_file: "logs/calibration.log"
   positions_file: "output/positions.json"

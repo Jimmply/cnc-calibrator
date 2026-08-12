@@ -160,6 +160,19 @@ def main() -> int:
                    f" {'OK ' if d['within_tolerance'] else 'OOT'}" if enc else "enc=disabled")
         print(f"  {d['element']:<15}  target=({d['target']['x_mm']:>6.2f},{d['target']['y_mm']:>6.2f})  "
               f"grbl=({grbl['x_mm']:>6.2f},{grbl['y_mm']:>6.2f})  {enc_str}")
+
+    stats = calibrator.summary_stats()
+    if stats:
+        tvg = stats["target_vs_grbl"]
+        print(f"\n  target-vs-grbl deltas: "
+              f"X mean|abs|={tvg['x']['mean_abs']:.3f} max={tvg['x']['max_abs']:.3f}  "
+              f"Y mean|abs|={tvg['y']['mean_abs']:.3f} max={tvg['y']['max_abs']:.3f}  (mm)")
+        if "grbl_vs_encoder" in stats:
+            gve = stats["grbl_vs_encoder"]
+            print(f"  grbl-vs-encoder deltas: "
+                  f"X mean|abs|={gve['x']['mean_abs']:.3f} max={gve['x']['max_abs']:.3f}  "
+                  f"Y mean|abs|={gve['y']['mean_abs']:.3f} max={gve['y']['max_abs']:.3f}  (mm)  "
+                  f"out-of-tol={gve['n_out_of_tolerance']}/{stats['n_elements']}")
     print("=" * 60 + "\n")
     return 0
 

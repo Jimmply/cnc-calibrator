@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
+import statistics
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -208,6 +210,67 @@ class Calibrator:
         with open(path, "w") as f:
             json.dump(payload, f, indent=2)
         logger.info("saved calibration positions -> %s", path)
+
+        csv_path = path.with_suffix(".csv")
+        with open(csv_path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow([
+                "element", "target_x", "target_y",
+                "grbl_x", "grbl_y",
+                "encoder_x", "encoder_y",
+                "delta_target_vs_grbl_x", "delta_target_vs_grbl_y",
+                "delta_grbl_vs_encoder_x", "delta_grbl_vs_encoder_y",
+                "within_tolerance", "timestamp",
+            ])
+            for r in self.results:
+                d = r.to_dict()
+                enc = d.get("encoder_measured")
+                enc_delta = d.get("delta_grbl_vs_encoder_mm")
+                writer.writerow([
+                    d["element"], d["target"]["x_mm"], d["target"]["y_mm"],
+                    d["grbl_reported"]["x_mm"], d["grbl_reported"]["y_mm"],
+                    enc["x_mm"] if enc else "",
+                    enc["y_mm"] if enc else "",
+                    d["delta_target_vs_grbl_mm"]["x"], d["delta_target_vs_grbl_mm"]["y"],
+                    enc_delta["x"] if enc_delta else "",
+                    enc_delta["y"] if enc_delta else "",
+                    d["within_tolerance"],
+                    d["timestamp"],
+                ])
+        logger.info("saved calibration positions (csv) -> %s", csv_path)
+
+    def summary_stats(self) -> dict:
+        """Aggregate per-axis stats across all elements — good sanity check after a run."""
+        if not self.results:
+            return {}
+
+        def _stats(values: list[float]) -> dict:
+            abs_vals = [abs(v) for v in values]
+            return {
+                "mean_abs": statistics.fmean(abs_vals),
+                "max_abs": max(abs_vals),
+                "std": statistics.pstdev(values) if len(values) > 1 else 0.0,
+            }
+
+        target_grbl_dx = [r.grbl_x - r.target_x for r in self.results]
+        target_grbl_dy = [r.grbl_y - r.target_y for r in self.results]
+        out = {
+            "n_elements": len(self.results),
+            "target_vs_grbl": {
+                "x": _stats(target_grbl_dx),
+                "y": _stats(target_grbl_dy),
+            },
+        }
+        with_enc = [r for r in self.results if r.encoder_x is not None]
+        if with_enc:
+            enc_dx = [r.encoder_x - r.grbl_x for r in with_enc]
+            enc_dy = [r.encoder_y - r.grbl_y for r in with_enc]
+            out["grbl_vs_encoder"] = {
+                "x": _stats(enc_dx),
+                "y": _stats(enc_dy),
+                "n_out_of_tolerance": sum(1 for r in with_enc if r.within_tolerance is False),
+            }
+        return out
 
 
 def _default_prompt(msg: str) -> None:

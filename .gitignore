@@ -13,6 +13,7 @@ venv/
 
 logs/*.log
 output/*.json
+output/*.csv
 !logs/.gitkeep
 !output/.gitkeep
 

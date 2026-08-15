@@ -43,6 +43,7 @@ class EncoderConfig:
     enabled: bool = False
     tolerance_mm: float = 0.05
     action_on_out_of_tolerance: str = "warn"   # "warn" | "abort" | "prompt"
+    max_retries: int = 0                        # re-attempt the move this many times before applying the action
 
 
 @dataclass
@@ -134,24 +135,8 @@ class Calibrator:
 
     def _calibrate_one(self, element: Element) -> None:
         self.controller.send(f"G0 Z{self.machine.safe_z:.3f}")
-        self._move_xy(element.target_x_mm, element.target_y_mm, rapid=False)
-        status = self.controller.wait_until_idle()
 
-        grbl_x, grbl_y = status.mpos_x, status.mpos_y
-        logger.info(
-            "GRBL reports (%.3f, %.3f); target (%.3f, %.3f); delta (%+.3f, %+.3f)",
-            grbl_x, grbl_y, element.target_x_mm, element.target_y_mm,
-            grbl_x - element.target_x_mm, grbl_y - element.target_y_mm,
-        )
-
-        encoder_x, encoder_y, within_tol = None, None, None
-        if self.encoder is not None and self.encoder_config.enabled:
-            reading = self.encoder.read(hint_x=grbl_x, hint_y=grbl_y)
-            check = check_tolerance(grbl_x, grbl_y, reading, self.encoder_config.tolerance_mm)
-            encoder_x, encoder_y, within_tol = reading.x_mm, reading.y_mm, check.within_tolerance
-            self._log_tolerance(element, check)
-            if not check.within_tolerance:
-                self._handle_tolerance_violation(element, check)
+        grbl_x, grbl_y, encoder_x, encoder_y, within_tol = self._move_and_verify(element)
 
         if element.fix_command:
             self.controller.send(element.fix_command)
@@ -175,6 +160,41 @@ class Calibrator:
             within_tolerance=within_tol,
             timestamp=datetime.now().isoformat(timespec="seconds"),
         ))
+
+    def _move_and_verify(self, element: Element) -> tuple[float, float, float | None, float | None, bool | None]:
+        """Move to target; if encoder is enabled and disagrees, retry up to max_retries times."""
+        attempts = 1 + max(0, self.encoder_config.max_retries)
+        grbl_x = grbl_y = 0.0
+        encoder_x: float | None = None
+        encoder_y: float | None = None
+        within_tol: bool | None = None
+
+        for attempt in range(1, attempts + 1):
+            self._move_xy(element.target_x_mm, element.target_y_mm, rapid=False)
+            status = self.controller.wait_until_idle()
+            grbl_x, grbl_y = status.mpos_x, status.mpos_y
+            logger.info(
+                "attempt %d/%d: GRBL (%.3f, %.3f); target (%.3f, %.3f); delta (%+.3f, %+.3f)",
+                attempt, attempts, grbl_x, grbl_y, element.target_x_mm, element.target_y_mm,
+                grbl_x - element.target_x_mm, grbl_y - element.target_y_mm,
+            )
+
+            if self.encoder is None or not self.encoder_config.enabled:
+                break  # nothing to verify against
+
+            reading = self.encoder.read(hint_x=grbl_x, hint_y=grbl_y)
+            check = check_tolerance(grbl_x, grbl_y, reading, self.encoder_config.tolerance_mm)
+            encoder_x, encoder_y, within_tol = reading.x_mm, reading.y_mm, check.within_tolerance
+            self._log_tolerance(element, check)
+
+            if check.within_tolerance:
+                break
+            if attempt < attempts:
+                logger.warning("out of tolerance on attempt %d/%d — retrying", attempt, attempts)
+            else:
+                self._handle_tolerance_violation(element, check)
+
+        return grbl_x, grbl_y, encoder_x, encoder_y, within_tol
 
     def _log_tolerance(self, element: Element, check: ToleranceCheck) -> None:
         tag = "OK" if check.within_tolerance else "OUT-OF-TOL"

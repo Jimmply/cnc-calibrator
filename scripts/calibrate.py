@@ -49,6 +49,7 @@ def build_encoder(cfg: dict, simulate_hardware: bool):
         enabled=True,
         tolerance_mm=float(enc_cfg["tolerance_mm"]),
         action_on_out_of_tolerance=enc_cfg.get("action_on_out_of_tolerance", "warn"),
+        max_retries=int(enc_cfg.get("max_retries", 0)),
     )
     enc_type = enc_cfg.get("type", "simulated")
     if enc_type == "simulated" or simulate_hardware:

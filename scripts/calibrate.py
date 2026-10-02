@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from calibrator import Calibrator, Element, EncoderConfig, MachineConfig  # noqa: E402
+from dry_run import plan as plan_dry_run  # noqa: E402
 from encoder import SerialEncoder, SimulatedEncoder  # noqa: E402
 from grbl import GrblController  # noqa: E402
 from simulator import SimulatedGrblSerial  # noqa: E402
@@ -101,6 +102,8 @@ def main() -> int:
     parser.add_argument("--no-confirm", action="store_true", help="Skip the safety confirmation prompt")
     parser.add_argument("--auto", action="store_true",
                         help="Skip per-element operator prompts (auto-advance). Useful for simulator dry runs and unattended calibration cycles.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Print every G-code command that would be sent, without opening the serial port. No motion, no hardware.")
     args = parser.parse_args()
 
     cfg = load_config(Path(args.config))
@@ -118,6 +121,14 @@ def main() -> int:
     print(f"  home_first={machine.home_first}  safe_Z={machine.safe_z}  "
           f"feed={machine.feed_rate:.0f}mm/min  simulate={args.simulate}")
     print("=" * 60 + "\n")
+
+    if args.dry_run:
+        print("\n# --- DRY RUN: no serial port opened, no motion commanded ---")
+        _, ec = build_encoder(cfg, simulate_hardware=True)  # only used to inform planner
+        for line in plan_dry_run(machine, elements, ec):
+            print(line)
+        print("\n# --- end of dry-run plan ---\n")
+        return 0
 
     if not args.no_confirm and not args.simulate:
         answer = input("Machine will MOVE. Type 'yes' to proceed: ").strip().lower()

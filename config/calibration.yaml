@@ -4,7 +4,7 @@ machine:
     y_mm: 59.0
   units: "mm"
   feed_rate_mm_per_min: 500        # calibration (slow, precise)
-  travel_feed_rate_mm_per_min: 1500  # rapid travel between points
+  travel_feed_rate_mm_per_min: 1500  # return-to-origin travel (sent as G1, since GRBL ignores F on G0)
   safe_z_mm: 5.0                    # raise before every X/Y move
 
 serial:
@@ -51,7 +51,7 @@ elements:
       command: null
 
 finish:
-  return_to_origin: true            # G0 X0 Y0 after all elements calibrated
+  return_to_origin: true            # raise Z, then X0 Y0 at the travel feed rate after all elements
 
 # Closed-loop verification: an external encoder independently measures the
 # real (X, Y) after each move and compares against what GRBL commanded.
@@ -62,7 +62,8 @@ encoder:
   type: "simulated"                 # "simulated" | "serial"
   tolerance_mm: 0.05                # max allowed |GRBL - encoder| on each axis
   action_on_out_of_tolerance: "warn"  # "warn" | "abort" | "prompt"
-  max_retries: 1                    # re-move this many times on out-of-tol before triggering the action
+  max_retries: 1                    # back off and re-approach this many times on out-of-tol before triggering the action
+  retry_backoff_mm: 1.0             # how far to retreat (toward 0,0) before each re-approach
   simulated:
     noise_std_mm: 0.02              # gaussian noise added to hint position
     drift_x_mm: 0.0                 # systematic offset (simulate miscalibration)
@@ -75,4 +76,4 @@ encoder:
 
 output:
   log_file: "logs/calibration.log"
-  positions_file: "output/positions.json"
+  positions_file: "output/positions.json"   # JSON report; a .csv with the same name is written next to it

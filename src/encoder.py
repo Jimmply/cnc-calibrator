@@ -16,6 +16,7 @@ Add your own by implementing the Encoder Protocol.
 from __future__ import annotations
 
 import logging
+import math
 import random
 from dataclasses import dataclass
 from typing import Protocol
@@ -81,16 +82,16 @@ class SerialEncoder:
         logger.info("SerialEncoder attached at %s @ %d", port, baudrate)
 
     def _query(self) -> str:
+        # Drop anything the device sent unprompted so we don't read a stale position.
+        self._ser.reset_input_buffer()
         self._ser.write(b"?\n")
         return self._ser.readline().decode(errors="ignore").strip()
 
     def read(self, hint_x: float = 0.0, hint_y: float = 0.0) -> EncoderReading:
         raw = self._query()
-        try:
-            x_str, y_str = raw.split(",")
-            return EncoderReading(x_mm=float(x_str), y_mm=float(y_str))
-        except ValueError as exc:
-            raise EncoderProtocolError(f"could not parse encoder reply {raw!r}") from exc
+        if not raw:
+            raise EncoderProtocolError("no reply from encoder (timeout)")
+        return parse_encoder_reply(raw)
 
     def close(self) -> None:
         self._ser.close()
@@ -98,6 +99,18 @@ class SerialEncoder:
 
 class EncoderProtocolError(RuntimeError):
     pass
+
+
+def parse_encoder_reply(raw: str) -> EncoderReading:
+    """Parse an ``X,Y`` reply in mm. Rejects anything that isn't two finite numbers."""
+    try:
+        x_str, y_str = raw.split(",")
+        x, y = float(x_str), float(y_str)
+    except ValueError as exc:
+        raise EncoderProtocolError(f"could not parse encoder reply {raw!r}") from exc
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise EncoderProtocolError(f"encoder reply is not a finite position: {raw!r}")
+    return EncoderReading(x_mm=x, y_mm=y)
 
 
 @dataclass

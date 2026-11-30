@@ -37,5 +37,8 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v --tb=short
 
-      - name: Simulator dry-run
+      - name: Simulator run
         run: python scripts/calibrate.py --simulate --no-confirm --auto
+
+      - name: Dry-run plan
+        run: python scripts/calibrate.py --dry-run

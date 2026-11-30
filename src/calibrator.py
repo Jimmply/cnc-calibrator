@@ -5,9 +5,10 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import math
 import statistics
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -15,6 +16,12 @@ from encoder import Encoder, ToleranceCheck, check_tolerance
 from grbl import GrblController
 
 logger = logging.getLogger(__name__)
+
+TOLERANCE_ACTIONS = ("warn", "abort", "prompt")
+
+
+class ConfigError(ValueError):
+    """A calibration setting is missing or makes no physical sense."""
 
 
 @dataclass
@@ -37,13 +44,60 @@ class MachineConfig:
     home_first: bool = True
     return_to_origin: bool = True
 
+    def __post_init__(self) -> None:
+        for name in ("work_area_x", "work_area_y", "feed_rate", "travel_feed_rate"):
+            value = getattr(self, name)
+            if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0):
+                raise ConfigError(f"machine.{name} must be a positive number, got {value!r}")
+        if not math.isfinite(self.safe_z):
+            raise ConfigError(f"machine.safe_z must be a finite number, got {self.safe_z!r}")
+
 
 @dataclass
 class EncoderConfig:
     enabled: bool = False
     tolerance_mm: float = 0.05
     action_on_out_of_tolerance: str = "warn"   # "warn" | "abort" | "prompt"
-    max_retries: int = 0                        # re-attempt the move this many times before applying the action
+    max_retries: int = 0                        # re-approach this many times before applying the action
+    retry_backoff_mm: float = 1.0               # how far to back off before each re-approach
+
+    def __post_init__(self) -> None:
+        # A typo such as "abrot" used to fall through to "warn" at the moment of the
+        # violation, quietly turning an abort policy into a warning. Fail up front instead.
+        if self.action_on_out_of_tolerance not in TOLERANCE_ACTIONS:
+            raise ConfigError(
+                f"encoder.action_on_out_of_tolerance must be one of {TOLERANCE_ACTIONS}, "
+                f"got {self.action_on_out_of_tolerance!r}"
+            )
+        if not (math.isfinite(self.tolerance_mm) and self.tolerance_mm > 0):
+            raise ConfigError(f"encoder.tolerance_mm must be positive, got {self.tolerance_mm!r}")
+        if self.max_retries < 0:
+            raise ConfigError(f"encoder.max_retries must be >= 0, got {self.max_retries!r}")
+        if not (math.isfinite(self.retry_backoff_mm) and self.retry_backoff_mm >= 0):
+            raise ConfigError(f"encoder.retry_backoff_mm must be >= 0, got {self.retry_backoff_mm!r}")
+
+
+# --- G-code formatting, shared with the dry-run planner so the two can't drift ---
+
+def fmt_feed(feed: float) -> str:
+    return f"{feed:.1f}".rstrip("0").rstrip(".")
+
+
+def gcode_safe_z(machine: MachineConfig) -> str:
+    return f"G0 Z{machine.safe_z:.3f}"
+
+
+def gcode_move_xy(machine: MachineConfig, x: float, y: float, travel: bool) -> str:
+    # GRBL ignores F on G0 (rapids always run at the $110/$111 max rate), so a
+    # "G0 F1500" would never honour travel_feed_rate. Both kinds of move are
+    # therefore G1: slow for calibration, travel_feed_rate between points.
+    feed = machine.travel_feed_rate if travel else machine.feed_rate
+    return f"G1 F{fmt_feed(feed)} X{x:.3f} Y{y:.3f}"
+
+
+def backoff_point(element: Element, backoff_mm: float) -> tuple[float, float]:
+    """Point to retreat to before re-approaching a target, kept inside the work area."""
+    return max(0.0, element.target_x_mm - backoff_mm), max(0.0, element.target_y_mm - backoff_mm)
 
 
 @dataclass
@@ -51,12 +105,13 @@ class CalibrationResult:
     element_name: str
     target_x: float
     target_y: float
-    grbl_x: float                   # what GRBL reports as MPos
+    grbl_x: float                   # what GRBL reports, in work coordinates
     grbl_y: float
     encoder_x: float | None         # what the external encoder measured (None if disabled)
     encoder_y: float | None
     within_tolerance: bool | None   # None if encoder disabled
     timestamp: str
+    attempts: int = 1               # moves needed (1 + retries used)
 
     def to_dict(self) -> dict:
         return {
@@ -76,6 +131,7 @@ class CalibrationResult:
                 if self.encoder_x is not None else None
             ),
             "within_tolerance": self.within_tolerance,
+            "attempts": self.attempts,
             "timestamp": self.timestamp,
         }
 
@@ -86,6 +142,20 @@ class OutOfBoundsError(ValueError):
 
 class ToleranceViolation(RuntimeError):
     """Raised when action_on_out_of_tolerance == 'abort' and encoder disagrees with GRBL."""
+
+
+def validate_elements(machine: MachineConfig, elements: list[Element]) -> None:
+    """Check every target against the work envelope before ANY motion."""
+    if not elements:
+        raise ConfigError("no calibration elements configured")
+    names = [e.name for e in elements]
+    if len(set(names)) != len(names):
+        raise ConfigError(f"element names must be unique, got {names}")
+    for e in elements:
+        if not (0.0 <= e.target_x_mm <= machine.work_area_x):
+            raise OutOfBoundsError(f"{e.name}: X {e.target_x_mm} outside 0..{machine.work_area_x}")
+        if not (0.0 <= e.target_y_mm <= machine.work_area_y):
+            raise OutOfBoundsError(f"{e.name}: Y {e.target_y_mm} outside 0..{machine.work_area_y}")
 
 
 class Calibrator:
@@ -109,19 +179,18 @@ class Calibrator:
         self.results: list[CalibrationResult] = []
 
     def _validate_bounds(self) -> None:
-        for e in self.elements:
-            if not (0.0 <= e.target_x_mm <= self.machine.work_area_x):
-                raise OutOfBoundsError(f"{e.name}: X {e.target_x_mm} outside 0..{self.machine.work_area_x}")
-            if not (0.0 <= e.target_y_mm <= self.machine.work_area_y):
-                raise OutOfBoundsError(f"{e.name}: Y {e.target_y_mm} outside 0..{self.machine.work_area_y}")
+        validate_elements(self.machine, self.elements)
 
     def initialize(self) -> None:
         self._validate_bounds()
         logger.info("initializing machine")
         self.controller.wake()
-        self.controller.send_many(self.machine.init_gcode)
+        # Home BEFORE the init G-code: a GRBL with homing enabled boots in the
+        # alarm lock and rejects every G-code line (error:9) until $H.
         if self.machine.home_first:
             self.controller.home()
+        self.controller.send_many(self.machine.init_gcode)
+        self.controller.refresh_work_offset()
 
     def run(self) -> list[CalibrationResult]:
         self.initialize()
@@ -130,23 +199,25 @@ class Calibrator:
             self._calibrate_one(element)
         if self.machine.return_to_origin:
             logger.info("returning to origin")
-            self._move_xy(0.0, 0.0, rapid=True)
+            self.controller.send(gcode_safe_z(self.machine))
+            self.controller.send(gcode_move_xy(self.machine, 0.0, 0.0, travel=True))
+            self.controller.wait_for_motion_complete()
         return self.results
 
     def _calibrate_one(self, element: Element) -> None:
-        self.controller.send(f"G0 Z{self.machine.safe_z:.3f}")
+        self.controller.send(gcode_safe_z(self.machine))
 
-        grbl_x, grbl_y, encoder_x, encoder_y, within_tol = self._move_and_verify(element)
+        grbl_x, grbl_y, encoder_x, encoder_y, within_tol, attempts = self._move_and_verify(element)
 
         if element.fix_command:
             self.controller.send(element.fix_command)
 
         if element.wait_for_operator:
+            measured = (f"measured=({encoder_x:.3f},{encoder_y:.3f}), "
+                        if encoder_x is not None else "")
             self._prompt(
-                f"'{element.name}' commanded=({grbl_x:.3f},{grbl_y:.3f}), "
-                f"measured=({encoder_x if encoder_x is None else f'{encoder_x:.3f}'},"
-                f"{encoder_y if encoder_y is None else f'{encoder_y:.3f}'}). "
-                f"Fix the fixture, then press ENTER..."
+                f"'{element.name}' at ({grbl_x:.3f},{grbl_y:.3f}), {measured}"
+                f"fix the fixture, then press ENTER..."
             )
 
         self.results.append(CalibrationResult(
@@ -158,45 +229,57 @@ class Calibrator:
             encoder_x=encoder_x,
             encoder_y=encoder_y,
             within_tolerance=within_tol,
-            timestamp=datetime.now().isoformat(timespec="seconds"),
+            timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            attempts=attempts,
         ))
 
-    def _move_and_verify(self, element: Element) -> tuple[float, float, float | None, float | None, bool | None]:
-        """Move to target; if encoder is enabled and disagrees, retry up to max_retries times."""
-        attempts = 1 + max(0, self.encoder_config.max_retries)
+    def _move_and_verify(
+        self, element: Element,
+    ) -> tuple[float, float, float | None, float | None, bool | None, int]:
+        """Move to target; if the encoder disagrees, back off and re-approach up to max_retries times.
+
+        Re-sending the same absolute G1 would do nothing on real GRBL (it believes
+        it is already there), so each retry first retreats by retry_backoff_mm and
+        then approaches the target again from the same side, which also takes
+        backlash out of the measurement.
+        """
+        attempts = 1 + self.encoder_config.max_retries
         grbl_x = grbl_y = 0.0
         encoder_x: float | None = None
         encoder_y: float | None = None
         within_tol: bool | None = None
+        verify = self.encoder is not None and self.encoder_config.enabled
 
         for attempt in range(1, attempts + 1):
-            self._move_xy(element.target_x_mm, element.target_y_mm, rapid=False)
-            status = self.controller.wait_until_idle()
-            grbl_x, grbl_y = status.mpos_x, status.mpos_y
+            if attempt > 1:
+                bx, by = backoff_point(element, self.encoder_config.retry_backoff_mm)
+                self.controller.send(gcode_move_xy(self.machine, bx, by, travel=False))
+            self.controller.send(gcode_move_xy(self.machine, element.target_x_mm, element.target_y_mm, travel=False))
+            status = self.controller.wait_for_motion_complete()
+            grbl_x, grbl_y = status.work_x, status.work_y
             logger.info(
                 "attempt %d/%d: GRBL (%.3f, %.3f); target (%.3f, %.3f); delta (%+.3f, %+.3f)",
                 attempt, attempts, grbl_x, grbl_y, element.target_x_mm, element.target_y_mm,
                 grbl_x - element.target_x_mm, grbl_y - element.target_y_mm,
             )
 
-            if self.encoder is None or not self.encoder_config.enabled:
-                break  # nothing to verify against
+            if not verify:
+                return grbl_x, grbl_y, None, None, None, attempt
 
             reading = self.encoder.read(hint_x=grbl_x, hint_y=grbl_y)
             check = check_tolerance(grbl_x, grbl_y, reading, self.encoder_config.tolerance_mm)
             encoder_x, encoder_y, within_tol = reading.x_mm, reading.y_mm, check.within_tolerance
-            self._log_tolerance(element, check)
+            self._log_tolerance(check)
 
             if check.within_tolerance:
-                break
+                return grbl_x, grbl_y, encoder_x, encoder_y, within_tol, attempt
             if attempt < attempts:
-                logger.warning("out of tolerance on attempt %d/%d — retrying", attempt, attempts)
-            else:
-                self._handle_tolerance_violation(element, check)
+                logger.warning("out of tolerance on attempt %d/%d, backing off and retrying", attempt, attempts)
 
-        return grbl_x, grbl_y, encoder_x, encoder_y, within_tol
+        self._handle_tolerance_violation(element, check)
+        return grbl_x, grbl_y, encoder_x, encoder_y, within_tol, attempts
 
-    def _log_tolerance(self, element: Element, check: ToleranceCheck) -> None:
+    def _log_tolerance(self, check: ToleranceCheck) -> None:
         tag = "OK" if check.within_tolerance else "OUT-OF-TOL"
         logger.info(
             "encoder %s: measured=(%.3f, %.3f) delta_vs_grbl=(%+.3f, %+.3f) tol=%.3fmm",
@@ -209,27 +292,30 @@ class Calibrator:
             f"encoder disagrees with GRBL on '{element.name}' by "
             f"({check.delta_x:+.3f}, {check.delta_y:+.3f}) mm (tolerance {check.tolerance_mm} mm)"
         )
-        if action == "warn":
-            logger.warning(msg)
-        elif action == "abort":
+        if action == "abort":
             logger.error(msg)
             raise ToleranceViolation(msg)
-        elif action == "prompt":
-            self._prompt(msg + " — press ENTER to accept and continue, or Ctrl+C to abort")
+        if action == "prompt":
+            self._prompt(msg + ": press ENTER to accept and continue, or Ctrl+C to abort")
         else:
-            logger.warning("unknown action_on_out_of_tolerance=%r, defaulting to warn", action)
+            logger.warning(msg)
 
-    def _move_xy(self, x: float, y: float, rapid: bool) -> None:
-        cmd = "G0" if rapid else "G1"
-        feed = self.machine.travel_feed_rate if rapid else self.machine.feed_rate
-        self.controller.send(f"{cmd} F{feed:.0f} X{x:.3f} Y{y:.3f}")
+    def report(self, completed: bool = True, error: str | None = None) -> dict:
+        return {
+            "completed": completed,
+            "error": error,
+            "n_planned": len(self.elements),
+            "n_calibrated": len(self.results),
+            "elements": [r.to_dict() for r in self.results],
+            "summary": self.summary_stats(),
+        }
 
-    def save_results(self, path: Path) -> None:
+    def save_results(self, path: Path, completed: bool = True, error: str | None = None) -> None:
+        """Write the JSON report and a flat CSV next to it (same name, .csv)."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = [r.to_dict() for r in self.results]
         with open(path, "w") as f:
-            json.dump(payload, f, indent=2)
-        logger.info("saved calibration positions -> %s", path)
+            json.dump(self.report(completed=completed, error=error), f, indent=2)
+        logger.info("saved calibration report -> %s", path)
 
         csv_path = path.with_suffix(".csv")
         with open(csv_path, "w", newline="") as f:
@@ -240,12 +326,12 @@ class Calibrator:
                 "encoder_x", "encoder_y",
                 "delta_target_vs_grbl_x", "delta_target_vs_grbl_y",
                 "delta_grbl_vs_encoder_x", "delta_grbl_vs_encoder_y",
-                "within_tolerance", "timestamp",
+                "within_tolerance", "attempts", "timestamp",
             ])
             for r in self.results:
                 d = r.to_dict()
-                enc = d.get("encoder_measured")
-                enc_delta = d.get("delta_grbl_vs_encoder_mm")
+                enc = d["encoder_measured"]
+                enc_delta = d["delta_grbl_vs_encoder_mm"]
                 writer.writerow([
                     d["element"], d["target"]["x_mm"], d["target"]["y_mm"],
                     d["grbl_reported"]["x_mm"], d["grbl_reported"]["y_mm"],
@@ -254,7 +340,8 @@ class Calibrator:
                     d["delta_target_vs_grbl_mm"]["x"], d["delta_target_vs_grbl_mm"]["y"],
                     enc_delta["x"] if enc_delta else "",
                     enc_delta["y"] if enc_delta else "",
-                    d["within_tolerance"],
+                    "" if d["within_tolerance"] is None else d["within_tolerance"],
+                    d["attempts"],
                     d["timestamp"],
                 ])
         logger.info("saved calibration positions (csv) -> %s", csv_path)
@@ -267,9 +354,10 @@ class Calibrator:
         def _stats(values: list[float]) -> dict:
             abs_vals = [abs(v) for v in values]
             return {
+                "mean": statistics.fmean(values),          # signed: a systematic offset shows here
                 "mean_abs": statistics.fmean(abs_vals),
                 "max_abs": max(abs_vals),
-                "std": statistics.pstdev(values) if len(values) > 1 else 0.0,
+                "std": statistics.stdev(values) if len(values) > 1 else 0.0,   # sample std
             }
 
         target_grbl_dx = [r.grbl_x - r.target_x for r in self.results]
@@ -288,10 +376,17 @@ class Calibrator:
             out["grbl_vs_encoder"] = {
                 "x": _stats(enc_dx),
                 "y": _stats(enc_dy),
+                "max_radial": max(math.hypot(dx, dy) for dx, dy in zip(enc_dx, enc_dy, strict=True)),
                 "n_out_of_tolerance": sum(1 for r in with_enc if r.within_tolerance is False),
+                "n_retried": sum(1 for r in with_enc if r.attempts > 1),
             }
         return out
 
 
 def _default_prompt(msg: str) -> None:
-    input(msg)
+    try:
+        input(msg)
+    except EOFError as exc:  # stdin closed (CI, pipes): don't hang or crash with a bare traceback
+        raise RuntimeError(
+            "operator confirmation needed but stdin is closed; run with --auto to skip prompts"
+        ) from exc

@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
-import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from calibrator import Calibrator, Element, EncoderConfig, MachineConfig
 from encoder import SimulatedEncoder
@@ -64,9 +61,40 @@ def test_save_results_writes_json_and_csv(tmp_path: Path):
 
     with open(out) as f:
         payload = json.load(f)
-    assert len(payload) == 4
+    assert payload["completed"] is True
+    assert payload["n_calibrated"] == 4
+    assert len(payload["elements"]) == 4
+    assert payload["summary"]["n_elements"] == 4
 
     with open(csv_path, newline="") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 4
     assert "grbl_x" in rows[0] and "encoder_x" in rows[0]
+    assert rows[0]["attempts"] == "1"
+
+
+def test_csv_leaves_tolerance_blank_without_encoder(tmp_path: Path):
+    cal = _run(with_encoder=False)
+    out = tmp_path / "positions.json"
+    cal.save_results(out)
+    with open(out.with_suffix(".csv"), newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert rows[0]["within_tolerance"] == ""
+    assert rows[0]["encoder_x"] == ""
+
+
+def test_summary_stats_reports_signed_mean_and_radial_error():
+    # A constant drift should show up as a signed mean offset, not just mean|abs|.
+    ser = SimulatedGrblSerial()
+    ctrl = GrblController(ser, wake_delay_seconds=0.0)
+    machine = MachineConfig(59.0, 59.0, 500.0, 1500.0, 5.0)
+    elements = [Element("a", 10.0, 10.0, wait_for_operator=False),
+                Element("b", 20.0, 20.0, wait_for_operator=False)]
+    enc = SimulatedEncoder(noise_std_mm=0.0, drift_x_mm=-0.03, drift_y_mm=0.04, seed=0)
+    cal = Calibrator(ctrl, machine, elements, encoder=enc,
+                     encoder_config=EncoderConfig(enabled=True, tolerance_mm=0.1))
+    cal.run()
+    gve = cal.summary_stats()["grbl_vs_encoder"]
+    assert abs(gve["x"]["mean"] - (-0.03)) < 1e-9
+    assert abs(gve["y"]["mean"] - 0.04) < 1e-9
+    assert abs(gve["max_radial"] - 0.05) < 1e-9

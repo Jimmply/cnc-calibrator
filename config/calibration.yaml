@@ -64,10 +64,15 @@ encoder:
   action_on_out_of_tolerance: "warn"  # "warn" | "abort" | "prompt"
   max_retries: 1                    # back off and re-approach this many times on out-of-tol before triggering the action
   retry_backoff_mm: 1.0             # how far to retreat (toward 0,0) before each re-approach
+  repeatability_mm: null            # encoder noise, 1 sigma (datasheet or repeated readings);
+                                    # null = estimate it from the fit residuals
   simulated:
     noise_std_mm: 0.02              # gaussian noise added to hint position
     drift_x_mm: 0.0                 # systematic offset (simulate miscalibration)
     drift_y_mm: 0.0
+    scale_x_pct: 0.0                # simulate wrong steps/mm: X travels this % too far
+    scale_y_pct: 0.0
+    squareness_error_deg: 0.0       # simulate X/Y axes not at 90 degrees
     seed: 42
   serial:
     port: "/dev/tty.usbserial-YYYY"

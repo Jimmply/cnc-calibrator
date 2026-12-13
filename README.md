@@ -33,6 +33,7 @@ encoder:
   action_on_out_of_tolerance: "warn"  # "warn" | "abort" | "prompt"
   max_retries: 1                    # back off and re-approach before applying the action
   retry_backoff_mm: 1.0
+  repeatability_mm: null            # encoder noise (1 sigma); sharpens the error model's intervals
 ```
 
 A retry doesn't just resend the same move: GRBL believes it's already at the target, so an identical `G1` would not move the axis at all. Instead the calibrator retreats by `retry_backoff_mm` and approaches the target again from the same side, which also takes backlash out of the reading.
@@ -40,7 +41,7 @@ A retry doesn't just resend the same move: GRBL believes it's already at the tar
 Positions are compared in **work coordinates** (the frame the `G1 X.. Y..` targets are written in). GRBL's status report gives machine coordinates plus a work offset (`WCO`), and the controller converts between them, so a non-zero `G54` offset doesn't show up as a fake calibration error. Both `$10` report modes (MPos or WPos) are handled.
 
 Backends:
-- `SimulatedEncoder` — returns commanded position + gaussian noise (for tests, demos, and dry-runs). On real hardware it verifies nothing, so the CLI warns loudly if the config still says `type: "simulated"`.
+- `SimulatedEncoder` — returns commanded position + gaussian noise (for tests, demos, and dry-runs), optionally with a simulated miscalibrated machine (`drift_*_mm`, `scale_*_pct`, `squareness_error_deg`). On real hardware it verifies nothing, so the CLI warns loudly if the config still says `type: "simulated"`.
 - `SerialEncoder` — reads a serial device that prints `X,Y\n` in mm. Subclass and override `_query()` to adapt to a specific encoder (Renishaw, Heidenhain, Arduino QEI, etc.).
 
 Sample summary from `--simulate`:
@@ -55,7 +56,62 @@ grbl-vs-encoder deltas: X mean=-0.000 max|abs|=0.007  Y mean=-0.006 max|abs|=0.0
 out of tolerance: 0/4  retried: 0
 ```
 
-The signed mean is the useful number for calibration: a consistent offset on one axis points at a systematic error (steps/mm, a shifted fixture), while a large spread with a near-zero mean points at backlash or noise.
+The signed mean shows that something is off, but not what: a shifted fixture and a wrong steps/mm setting both move it. The error model below separates them.
+
+## Diagnosing the machine: steps/mm, squareness, offset
+
+After every run with the encoder on, the calibrator fits a straight-line (affine) model from where GRBL thinks the tool is to where the encoder says it is, and turns it into fixes:
+
+| Term | What it means | What to do |
+|---|---|---|
+| Scale error per axis | The axis travels too far or too short | Multiply `$100` / `$101` (steps/mm) by the printed factor |
+| Squareness | X and Y are not at 90° | Mechanical: adjust the gantry |
+| Offset at work zero | The whole pattern is shifted | Shift the `G54` work offset |
+| Residual | What a straight-line model can't explain | Large values point at backlash or a missed step |
+
+Each estimate has a 95% interval. If the interval includes zero, the run says "within noise" and recommends leaving the setting alone, so you don't "fix" the encoder's noise. Set `encoder.repeatability_mm` (encoder noise, from its datasheet or repeated readings) for steady intervals; without it the noise is estimated from the fit, and with 4 points that estimate swings a lot.
+
+A simulated machine with X +0.4% too long (`encoder.simulated.scale_x_pct: 0.4`, noise 0.02 mm, `repeatability_mm: 0.02`):
+
+```
+  error model (fit on 4 points, residual rms 0.003 mm):
+    X scale +0.389% ± 0.101%  -> multiply $100 by 0.99613
+    Y scale +0.076% ± 0.101%  -> within noise, leave $101 as is
+    squareness +0.0305 ± 0.0814 deg (+0.053 mm per 100 mm)  -> within noise
+    offset at work zero X -0.000 Y -0.006 mm
+```
+
+The model and its intervals are also in the JSON report under `summary.error_model`.
+
+### Measured results
+
+`python scripts/evaluate_error_model.py` runs the real calibration sequence against the simulator thousands of times, with known machine errors added, and checks the diagnosis against the truth. Full numbers: [`results/error_model_eval.json`](results/error_model_eval.json).
+
+**1. Does the fix work?** One machine with X +0.30%, Y −0.25%, squareness +0.05°, offset (+0.05, −0.04) mm, encoder noise 0.01 mm. Calibrated on the 4 corners, then judged on a 7 × 7 grid across the whole 59 × 59 mm area, i.e. mostly on points the calibration never visited:
+
+| Fix applied | Mean error | Max error |
+|---|---|---|
+| None | 0.172 mm | 0.257 mm |
+| Shift the work offset by the mean delta (the old summary's hint) | 0.073 mm | 0.136 mm |
+| Error model: steps/mm factors + work offset | **0.025 mm** | **0.056 mm** |
+
+The mean delta read the scale errors as a +0.11 / −0.11 mm fixture shift; the real offset was +0.05 / −0.04. What is left after the model's fix is almost all the 0.05° squareness, which firmware can't correct.
+
+**2. How accurate, and can the intervals be trusted?** 2000 random machines per row (scale ±0.5%, squareness ±0.2°, offset ±0.1 mm):
+
+| Layout | Noise known? | Encoder noise | Scale error (95th pct) | Interval (median) | Interval coverage | False alarms on a perfect machine |
+|---|---|---|---|---|---|---|
+| 4 corners | no | 0.005 mm | 0.026% | ±0.046% | 95.2% | 5.2% |
+| 4 corners | no | 0.010 mm | 0.050% | ±0.091% | 95.3% | 4.3% |
+| 4 corners | no | 0.020 mm | 0.101% | ±0.178% | 94.2% | 5.8% |
+| 4 corners | yes | 0.010 mm | 0.051% | ±0.050% | 94.7% | 5.6% |
+| 3 × 3 grid | no | 0.010 mm | 0.040% | ±0.045% | 95.1% | 5.7% |
+
+- The 95% intervals hold the true value 94–96% of the time, and a perfect machine is flagged about 5% of the time: the intervals mean what they say.
+- With 4 points, scale is known to about ±0.05% at 0.01 mm encoder noise (±0.02 mm over the 39 mm span).
+- Knowing the encoder noise, or using 9 points instead of 4, roughly halves the interval width.
+
+Limits: the simulated errors are linear (scale, squareness, offset). Backlash, nonlinear lead-screw error and thermal drift are not modelled; they show up as residual. Not yet checked on a real machine.
 
 ## Safety features
 
@@ -79,6 +135,9 @@ python scripts/calibrate.py --simulate
 
 # Print every G-code line a run would send, without opening a port:
 python scripts/calibrate.py --dry-run
+
+# Measure how well the error model diagnoses a miscalibrated machine (~10 s):
+python scripts/evaluate_error_model.py
 
 # Real hardware:
 python scripts/calibrate.py --port /dev/tty.usbserial-XXXX
@@ -124,7 +183,7 @@ pip install pytest
 pytest
 ```
 
-66 tests, no serial hardware required. They cover the GRBL protocol (informational lines, `error`/`ALARM` replies, timeouts, sub-states, `WCO`/`WPos` handling), the sequence on a simulator that boots in the alarm lock and has a work offset, the back-off retry, config validation, the report format, and the CLI end to end in simulator and dry-run modes.
+85 tests, no serial hardware required. They cover the GRBL protocol (informational lines, `error`/`ALARM` replies, timeouts, sub-states, `WCO`/`WPos` handling), the sequence on a simulator that boots in the alarm lock and has a work offset, the back-off retry, config validation, the report format, the error model (exact recovery without noise, rotation, interval coverage, degenerate layouts), and the CLI end to end in simulator and dry-run modes.
 
 ## Project layout
 
@@ -132,10 +191,13 @@ pytest
 cnc-calibrator/
 ├── config/calibration.yaml    # 4 elements + machine, encoder and output settings
 ├── scripts/calibrate.py       # CLI entry point (config loading, exit codes, summary)
+├── scripts/evaluate_error_model.py  # Monte Carlo check of the error model
+├── results/error_model_eval.json    # its latest output
 ├── src/
 │   ├── grbl.py                # serial GRBL protocol
 │   ├── calibrator.py          # 4-element sequence, retries, report + stats
 │   ├── encoder.py             # external encoder backends + tolerance check
+│   ├── error_model.py         # fit scale / squareness / offset with 95% intervals
 │   ├── dry_run.py             # prints the G-code plan without hardware
 │   └── simulator.py           # in-process fake GRBL for testing
 ├── tests/                     # pytest suite (simulator + scripted serial)

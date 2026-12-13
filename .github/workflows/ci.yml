@@ -42,3 +42,6 @@ jobs:
 
       - name: Dry-run plan
         run: python scripts/calibrate.py --dry-run
+
+      - name: Error model evaluation (quick)
+        run: python scripts/evaluate_error_model.py --trials 100

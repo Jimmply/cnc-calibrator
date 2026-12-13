@@ -7,12 +7,13 @@ import json
 import logging
 import math
 import statistics
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
 
 from encoder import Encoder, ToleranceCheck, check_tolerance
+from error_model import DegenerateLayoutError, fit_error_model
 from grbl import GrblController
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class EncoderConfig:
     action_on_out_of_tolerance: str = "warn"   # "warn" | "abort" | "prompt"
     max_retries: int = 0                        # re-approach this many times before applying the action
     retry_backoff_mm: float = 1.0               # how far to back off before each re-approach
+    repeatability_mm: float | None = None       # encoder noise (1 sigma); sharpens the error model's intervals
 
     def __post_init__(self) -> None:
         # A typo such as "abrot" used to fall through to "warn" at the moment of the
@@ -75,6 +77,9 @@ class EncoderConfig:
             raise ConfigError(f"encoder.max_retries must be >= 0, got {self.max_retries!r}")
         if not (math.isfinite(self.retry_backoff_mm) and self.retry_backoff_mm >= 0):
             raise ConfigError(f"encoder.retry_backoff_mm must be >= 0, got {self.retry_backoff_mm!r}")
+        if self.repeatability_mm is not None and not (
+                math.isfinite(self.repeatability_mm) and self.repeatability_mm > 0):
+            raise ConfigError(f"encoder.repeatability_mm must be positive, got {self.repeatability_mm!r}")
 
 
 # --- G-code formatting, shared with the dry-run planner so the two can't drift ---
@@ -380,7 +385,21 @@ class Calibrator:
                 "n_out_of_tolerance": sum(1 for r in with_enc if r.within_tolerance is False),
                 "n_retried": sum(1 for r in with_enc if r.attempts > 1),
             }
+            model = self.error_model()
+            if model is not None:
+                out["error_model"] = model.to_dict()
         return out
+
+    def error_model(self):
+        """Fit scale / squareness / offset from the encoder readings, or None if it can't be fitted."""
+        with_enc = [r for r in self.results if r.encoder_x is not None]
+        try:
+            return fit_error_model([(r.grbl_x, r.grbl_y) for r in with_enc],
+                                   [(r.encoder_x, r.encoder_y) for r in with_enc],
+                                   sigma_mm=self.encoder_config.repeatability_mm)
+        except DegenerateLayoutError as exc:
+            logger.info("error model not fitted: %s", exc)
+            return None
 
 
 def _default_prompt(msg: str) -> None:

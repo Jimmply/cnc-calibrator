@@ -44,21 +44,41 @@ class Encoder(Protocol):
 
 
 class SimulatedEncoder:
-    """Fake encoder — returns hint + gaussian noise, optionally with a systematic drift.
+    """Fake encoder — returns hint + gaussian noise, optionally with machine errors.
 
     Useful for tests and for demoing the closed-loop path without real hardware.
+    The optional errors model a miscalibrated machine, as seen by a perfect encoder:
+
+    - ``drift_*_mm``: constant offset (e.g. a shifted fixture or work offset)
+    - ``scale_*_pct``: the axis travels this many percent too far (wrong steps/mm)
+    - ``squareness_error_deg``: the Y axis is tilted, so X and Y are
+      ``90 + squareness_error_deg`` degrees apart
     """
 
     def __init__(self, noise_std_mm: float = 0.02, drift_x_mm: float = 0.0,
-                 drift_y_mm: float = 0.0, seed: int | None = 42):
+                 drift_y_mm: float = 0.0, seed: int | None = 42,
+                 scale_x_pct: float = 0.0, scale_y_pct: float = 0.0,
+                 squareness_error_deg: float = 0.0):
         self.noise_std = noise_std_mm
         self.drift_x = drift_x_mm
         self.drift_y = drift_y_mm
+        self.scale_x_pct = scale_x_pct
+        self.scale_y_pct = scale_y_pct
+        self.squareness_error_deg = squareness_error_deg
         self._rng = random.Random(seed)
 
+    def true_position(self, x: float, y: float) -> tuple[float, float]:
+        """Where the miscalibrated machine really is when GRBL reports (x, y)."""
+        sx = 1.0 + self.scale_x_pct / 100.0
+        sy = 1.0 + self.scale_y_pct / 100.0
+        tilt = math.radians(-self.squareness_error_deg)   # Y axis leans toward +X when the angle < 90
+        return (sx * x + sy * y * math.sin(tilt) + self.drift_x,
+                sy * y * math.cos(tilt) + self.drift_y)
+
     def read(self, hint_x: float = 0.0, hint_y: float = 0.0) -> EncoderReading:
-        x = hint_x + self.drift_x + self._rng.gauss(0.0, self.noise_std)
-        y = hint_y + self.drift_y + self._rng.gauss(0.0, self.noise_std)
+        tx, ty = self.true_position(hint_x, hint_y)
+        x = tx + self._rng.gauss(0.0, self.noise_std)
+        y = ty + self._rng.gauss(0.0, self.noise_std)
         return EncoderReading(x_mm=x, y_mm=y)
 
     def close(self) -> None:

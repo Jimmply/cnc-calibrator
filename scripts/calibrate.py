@@ -97,6 +97,8 @@ def build_encoder_config(cfg: dict) -> EncoderConfig:
         action_on_out_of_tolerance=str(_get(cfg, "encoder.action_on_out_of_tolerance", "warn")),
         max_retries=int(_num(cfg, "encoder.max_retries", 0)),
         retry_backoff_mm=_num(cfg, "encoder.retry_backoff_mm", 1.0),
+        repeatability_mm=(None if _get(cfg, "encoder.repeatability_mm", None) is None
+                          else _num(cfg, "encoder.repeatability_mm")),
     )
 
 
@@ -122,6 +124,9 @@ def build_encoder(cfg: dict, simulate_hardware: bool):
             drift_x_mm=_num(cfg, "encoder.simulated.drift_x_mm", 0.0),
             drift_y_mm=_num(cfg, "encoder.simulated.drift_y_mm", 0.0),
             seed=_get(cfg, "encoder.simulated.seed", 42),
+            scale_x_pct=_num(cfg, "encoder.simulated.scale_x_pct", 0.0),
+            scale_y_pct=_num(cfg, "encoder.simulated.scale_y_pct", 0.0),
+            squareness_error_deg=_num(cfg, "encoder.simulated.squareness_error_deg", 0.0),
         ), ec
     port = str(_get(cfg, "encoder.serial.port"))
     baud = int(_num(cfg, "encoder.serial.baudrate", 9600))
@@ -190,7 +195,40 @@ def print_summary(calibrator: Calibrator, completed: bool) -> None:
                   f"max radial={gve['max_radial']:.3f}  (mm)")
             print(f"  out of tolerance: {gve['n_out_of_tolerance']}/{stats['n_elements']}  "
                   f"retried: {gve['n_retried']}")
+        em = stats.get("error_model")
+        if em:
+            print(f"\n  error model (fit on {em['n_points']} points, residual rms {em['residual_rms_mm']:.3f} mm):")
+            for line in format_error_model(em):
+                print("    " + line)
     print("=" * 60 + "\n")
+
+
+def _ci(value: float | None, unit: str, digits: int) -> str:
+    return "" if value is None else f" ± {value:.{digits}f}{unit}"
+
+
+def format_error_model(em: dict) -> list[str]:
+    """Human-readable lines for the fitted error model, with what to do about each term."""
+    ci, sig = em["ci95"], em["significant"]
+    lines = []
+    for axis, setting in (("x", "$100"), ("y", "$101")):
+        pct = em[f"scale_{axis}_error_pct"]
+        head = f"{axis.upper()} scale {pct:+.3f}%{_ci(ci[f'scale_{axis}_pct'], '%', 3)}"
+        if sig[f"scale_{axis}"] is False:
+            lines.append(f"{head}  -> within noise, leave {setting} as is")
+        else:
+            lines.append(f"{head}  -> multiply {setting} by {em[f'steps_per_mm_factor_{axis}']:.5f}")
+    sq = (f"squareness {em['squareness_error_deg']:+.4f}{_ci(ci['squareness_deg'], '', 4)} deg "
+          f"({em['squareness_mm_per_100mm']:+.3f} mm per 100 mm)")
+    lines.append(sq + ("  -> within noise" if sig["squareness"] is False else "  -> mechanical, check the gantry"))
+    off = em["offset_at_work_zero_mm"]
+    lines.append(f"offset at work zero X {off['x']:+.3f} Y {off['y']:+.3f} mm")
+    if em["noise_source"] is None:
+        lines.append("no intervals: add a calibration point or set encoder.repeatability_mm")
+    elif em["noise_source"] == "residuals" and em["degrees_of_freedom"] < 4:
+        lines.append(f"intervals estimated from only {em['degrees_of_freedom']} degrees of freedom: "
+                     "set encoder.repeatability_mm or add points for steadier ones")
+    return lines
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

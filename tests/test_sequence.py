@@ -19,8 +19,16 @@ from simulator import SimulatedGrblSerial
 
 
 def _machine(**overrides) -> MachineConfig:
-    kwargs = dict(work_area_x=59.0, work_area_y=59.0, feed_rate=500.0, travel_feed_rate=1500.0,
-                  safe_z=5.0, init_gcode=["G21", "G90"], home_first=True, return_to_origin=True)
+    kwargs = dict(
+        work_area_x=59.0,
+        work_area_y=59.0,
+        feed_rate=500.0,
+        travel_feed_rate=1500.0,
+        safe_z=5.0,
+        init_gcode=["G21", "G90"],
+        home_first=True,
+        return_to_origin=True,
+    )
     kwargs.update(overrides)
     return MachineConfig(**kwargs)
 
@@ -67,16 +75,28 @@ def test_positions_are_compared_in_work_coordinates():
 def test_retry_backs_off_and_reapproaches_instead_of_resending_same_move():
     ser = SimulatedGrblSerial()
     enc = AlwaysOffEncoder()
-    cfg = EncoderConfig(enabled=True, tolerance_mm=0.05, action_on_out_of_tolerance="warn",
-                        max_retries=2, retry_backoff_mm=1.5)
-    cal = Calibrator(GrblController(ser, wake_delay_seconds=0.0), _machine(return_to_origin=False),
-                     [Element("p", 10.0, 20.0, wait_for_operator=False)], encoder=enc, encoder_config=cfg)
+    cfg = EncoderConfig(
+        enabled=True,
+        tolerance_mm=0.05,
+        action_on_out_of_tolerance="warn",
+        max_retries=2,
+        retry_backoff_mm=1.5,
+    )
+    cal = Calibrator(
+        GrblController(ser, wake_delay_seconds=0.0),
+        _machine(return_to_origin=False),
+        [Element("p", 10.0, 20.0, wait_for_operator=False)],
+        encoder=enc,
+        encoder_config=cfg,
+    )
     results = cal.run()
     moves = [h for h in ser.history if h.startswith("G1")]
     assert moves == [
         "G1 F500 X10.000 Y20.000",
-        "G1 F500 X8.500 Y18.500", "G1 F500 X10.000 Y20.000",
-        "G1 F500 X8.500 Y18.500", "G1 F500 X10.000 Y20.000",
+        "G1 F500 X8.500 Y18.500",
+        "G1 F500 X10.000 Y20.000",
+        "G1 F500 X8.500 Y18.500",
+        "G1 F500 X10.000 Y20.000",
     ]
     assert enc.reads == 3
     assert results[0].attempts == 3
@@ -86,9 +106,13 @@ def test_retry_backs_off_and_reapproaches_instead_of_resending_same_move():
 def test_backoff_never_leaves_the_work_area():
     ser = SimulatedGrblSerial()
     cfg = EncoderConfig(enabled=True, tolerance_mm=0.05, max_retries=1, retry_backoff_mm=5.0)
-    cal = Calibrator(GrblController(ser, wake_delay_seconds=0.0), _machine(return_to_origin=False),
-                     [Element("corner", 0.0, 2.0, wait_for_operator=False)],
-                     encoder=AlwaysOffEncoder(), encoder_config=cfg)
+    cal = Calibrator(
+        GrblController(ser, wake_delay_seconds=0.0),
+        _machine(return_to_origin=False),
+        [Element("corner", 0.0, 2.0, wait_for_operator=False)],
+        encoder=AlwaysOffEncoder(),
+        encoder_config=cfg,
+    )
     cal.run()
     assert "G1 F500 X0.000 Y0.000" in ser.history
 
@@ -110,8 +134,13 @@ def test_abort_stops_before_later_elements_and_keeps_earlier_results():
             return EncoderReading(hint_x + (1.0 if self.reads >= 2 else 0.0), hint_y)
 
     cfg = EncoderConfig(enabled=True, tolerance_mm=0.05, action_on_out_of_tolerance="abort")
-    cal = Calibrator(GrblController(SimulatedGrblSerial(), wake_delay_seconds=0.0), _machine(),
-                     _elements(), encoder=OffOnSecond(), encoder_config=cfg)
+    cal = Calibrator(
+        GrblController(SimulatedGrblSerial(), wake_delay_seconds=0.0),
+        _machine(),
+        _elements(),
+        encoder=OffOnSecond(),
+        encoder_config=cfg,
+    )
     with pytest.raises(ToleranceViolation):
         cal.run()
     report = cal.report(completed=False, error="aborted")
@@ -123,8 +152,12 @@ def test_abort_stops_before_later_elements_and_keeps_earlier_results():
 def test_operator_prompt_has_no_none_placeholders_without_encoder():
     prompts: list[str] = []
     elements = [Element("front-left", 10.0, 10.0, wait_for_operator=True)]
-    cal = Calibrator(GrblController(SimulatedGrblSerial(), wake_delay_seconds=0.0), _machine(),
-                     elements, operator_prompt=prompts.append)
+    cal = Calibrator(
+        GrblController(SimulatedGrblSerial(), wake_delay_seconds=0.0),
+        _machine(),
+        elements,
+        operator_prompt=prompts.append,
+    )
     cal.run()
     assert len(prompts) == 1
     assert "None" not in prompts[0]
@@ -133,26 +166,36 @@ def test_operator_prompt_has_no_none_placeholders_without_encoder():
 def test_default_prompt_gives_clear_error_when_stdin_closed(monkeypatch):
     def _eof(_msg):
         raise EOFError
+
     monkeypatch.setattr("builtins.input", _eof)
     with pytest.raises(RuntimeError, match="--auto"):
         _default_prompt("press ENTER")
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"action_on_out_of_tolerance": "abrot"},     # typo used to silently become "warn"
-    {"tolerance_mm": 0.0},
-    {"tolerance_mm": -0.1},
-    {"max_retries": -1},
-    {"retry_backoff_mm": -1.0},
-])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"action_on_out_of_tolerance": "abrot"},  # typo used to silently become "warn"
+        {"tolerance_mm": 0.0},
+        {"tolerance_mm": -0.1},
+        {"max_retries": -1},
+        {"retry_backoff_mm": -1.0},
+    ],
+)
 def test_encoder_config_rejects_bad_values(kwargs):
     with pytest.raises(ConfigError):
         EncoderConfig(enabled=True, **kwargs)
 
 
-@pytest.mark.parametrize("field,value", [
-    ("feed_rate", 0.0), ("travel_feed_rate", -5.0), ("work_area_x", 0.0), ("safe_z", float("nan")),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("feed_rate", 0.0),
+        ("travel_feed_rate", -5.0),
+        ("work_area_x", 0.0),
+        ("safe_z", float("nan")),
+    ],
+)
 def test_machine_config_rejects_bad_values(field, value):
     with pytest.raises(ConfigError):
         _machine(**{field: value})
@@ -160,7 +203,10 @@ def test_machine_config_rejects_bad_values(field, value):
 
 def test_duplicate_element_names_rejected_before_motion():
     ser = SimulatedGrblSerial()
-    elements = [Element("a", 1.0, 1.0, wait_for_operator=False), Element("a", 2.0, 2.0, wait_for_operator=False)]
+    elements = [
+        Element("a", 1.0, 1.0, wait_for_operator=False),
+        Element("a", 2.0, 2.0, wait_for_operator=False),
+    ]
     cal = Calibrator(GrblController(ser, wake_delay_seconds=0.0), _machine(), elements)
     with pytest.raises(ConfigError):
         cal.run()

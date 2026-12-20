@@ -16,15 +16,20 @@ def _run(with_encoder: bool) -> Calibrator:
     ser = SimulatedGrblSerial()
     ctrl = GrblController(ser, wake_delay_seconds=0.0)
     machine = MachineConfig(
-        work_area_x=59.0, work_area_y=59.0,
-        feed_rate=500.0, travel_feed_rate=1500.0, safe_z=5.0,
-        init_gcode=["G21", "G90"], home_first=True, return_to_origin=True,
+        work_area_x=59.0,
+        work_area_y=59.0,
+        feed_rate=500.0,
+        travel_feed_rate=1500.0,
+        safe_z=5.0,
+        init_gcode=["G21", "G90"],
+        home_first=True,
+        return_to_origin=True,
     )
     elements = [
-        Element("front-left",  10.0, 10.0, wait_for_operator=False),
+        Element("front-left", 10.0, 10.0, wait_for_operator=False),
         Element("front-right", 49.0, 10.0, wait_for_operator=False),
-        Element("back-right",  49.0, 49.0, wait_for_operator=False),
-        Element("back-left",   10.0, 49.0, wait_for_operator=False),
+        Element("back-right", 49.0, 49.0, wait_for_operator=False),
+        Element("back-left", 10.0, 49.0, wait_for_operator=False),
     ]
     encoder = SimulatedEncoder(noise_std_mm=0.01, seed=0) if with_encoder else None
     ec = EncoderConfig(enabled=with_encoder, tolerance_mm=0.1)
@@ -88,11 +93,18 @@ def test_summary_stats_reports_signed_mean_and_radial_error():
     ser = SimulatedGrblSerial()
     ctrl = GrblController(ser, wake_delay_seconds=0.0)
     machine = MachineConfig(59.0, 59.0, 500.0, 1500.0, 5.0)
-    elements = [Element("a", 10.0, 10.0, wait_for_operator=False),
-                Element("b", 20.0, 20.0, wait_for_operator=False)]
+    elements = [
+        Element("a", 10.0, 10.0, wait_for_operator=False),
+        Element("b", 20.0, 20.0, wait_for_operator=False),
+    ]
     enc = SimulatedEncoder(noise_std_mm=0.0, drift_x_mm=-0.03, drift_y_mm=0.04, seed=0)
-    cal = Calibrator(ctrl, machine, elements, encoder=enc,
-                     encoder_config=EncoderConfig(enabled=True, tolerance_mm=0.1))
+    cal = Calibrator(
+        ctrl,
+        machine,
+        elements,
+        encoder=enc,
+        encoder_config=EncoderConfig(enabled=True, tolerance_mm=0.1),
+    )
     cal.run()
     gve = cal.summary_stats()["grbl_vs_encoder"]
     assert abs(gve["x"]["mean"] - (-0.03)) < 1e-9

@@ -9,7 +9,9 @@ from pathlib import Path
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("calibrate_cli", REPO_ROOT / "scripts" / "calibrate.py")
+_spec = importlib.util.spec_from_file_location(
+    "calibrate_cli", REPO_ROOT / "scripts" / "calibrate.py"
+)
 cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
 
@@ -17,7 +19,7 @@ _spec.loader.exec_module(cli)
 def _base_config() -> dict:
     with open(REPO_ROOT / "config" / "calibration.yaml") as f:
         cfg = yaml.safe_load(f)
-    cfg["output"]["log_file"] = None   # keep tests from writing into the repo's logs/
+    cfg["output"]["log_file"] = None  # keep tests from writing into the repo's logs/
     return cfg
 
 
@@ -29,8 +31,18 @@ def _write(tmp_path: Path, cfg: dict) -> Path:
 
 def _run(tmp_path: Path, cfg: dict, *extra: str) -> tuple[int, Path]:
     out = tmp_path / "out" / "positions.json"
-    code = cli.main(["--config", str(_write(tmp_path, cfg)), "--output", str(out),
-                     "--simulate", "--no-confirm", "--auto", *extra])
+    code = cli.main(
+        [
+            "--config",
+            str(_write(tmp_path, cfg)),
+            "--output",
+            str(out),
+            "--simulate",
+            "--no-confirm",
+            "--auto",
+            *extra,
+        ]
+    )
     return code, out
 
 
@@ -92,6 +104,7 @@ def test_missing_config_file_is_a_config_error(tmp_path):
 def test_dry_run_prints_homing_before_init_and_opens_no_port(tmp_path, capsys, monkeypatch):
     def _no_serial(*_a, **_k):
         raise AssertionError("dry-run must not open a serial port")
+
     monkeypatch.setattr(cli, "open_serial", _no_serial)
     code = cli.main(["--config", str(_write(tmp_path, _base_config())), "--dry-run"])
     assert code == cli.EXIT_OK

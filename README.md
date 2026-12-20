@@ -1,8 +1,20 @@
 # CNC 4-Element Calibrator
 
+[![CI](https://github.com/Jimmply/cnc-calibrator/actions/workflows/ci.yml/badge.svg)](https://github.com/Jimmply/cnc-calibrator/actions/workflows/ci.yml)
+[![Python 3.10 | 3.11 | 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](#quick-start)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Code style: Ruff](https://img.shields.io/badge/code%20style-ruff-261230)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://img.shields.io/badge/types-mypy-2a6db2)](https://mypy-lang.org/)
+
+**Calibration wizard for a GRBL CNC that checks every move with an external encoder and tells you which machine setting is wrong.**
+
 Step-by-step calibration wizard for a GRBL-based CNC. Moves the machine to 4 target (X, Y) points on a **59 × 59 mm** work area, pausing at each one so the operator can lock the fixture in place, then advances to the next.
 
 Includes a **built-in simulator** so you can rehearse the sequence without touching the real machine, and an **external encoder feedback loop** that independently measures the true position after each move and flags any disagreement with GRBL.
+
+**Key result:** in simulation, the error model's fix (new steps/mm factors plus a work offset) cuts the position error across the whole work area from 0.172 mm to **0.025 mm**, against 0.073 mm for the usual "shift the offset" fix. Its 95% intervals hold the true value 94–96% of the time over 2,000 random machines per layout, so a "within noise, leave it" verdict can be trusted. Not yet checked on a real machine. [Details below.](#measured-results)
+
+![Position error after each fix, and how often the 95% intervals hold the truth](docs/results.png)
 
 ## What it does
 
@@ -111,6 +123,8 @@ The mean delta read the scale errors as a +0.11 / −0.11 mm fixture shift; the 
 - With 4 points, scale is known to about ±0.05% at 0.01 mm encoder noise (±0.02 mm over the 39 mm span).
 - Knowing the encoder noise, or using 9 points instead of 4, roughly halves the interval width.
 
+The figure at the top of this page shows these results; `docs/make_results_figure.py` redraws it from the JSON.
+
 Limits: the simulated errors are linear (scale, squareness, offset). Backlash, nonlinear lead-screw error and thermal drift are not modelled; they show up as residual. Not yet checked on a real machine.
 
 ## Safety features
@@ -179,11 +193,23 @@ elements:
 ## Tests
 
 ```bash
-pip install pytest
+pip install -r requirements-dev.txt
 pytest
 ```
 
 85 tests, no serial hardware required. They cover the GRBL protocol (informational lines, `error`/`ALARM` replies, timeouts, sub-states, `WCO`/`WPos` handling), the sequence on a simulator that boots in the alarm lock and has a work offset, the back-off retry, config validation, the report format, the error model (exact recovery without noise, rotation, interval coverage, degenerate layouts), and the CLI end to end in simulator and dry-run modes.
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+pytest --cov                # tests with a coverage report (about 93%)
+ruff check . && ruff format --check .
+mypy
+pre-commit install          # optional: run Ruff on every commit
+```
+
+CI runs lint, format and type checks, then the tests with coverage on Python 3.10, 3.11 and 3.12, plus a simulator run, the dry-run plan and a quick error model evaluation, for every pull request.
 
 ## Project layout
 
@@ -193,6 +219,7 @@ cnc-calibrator/
 ├── scripts/calibrate.py       # CLI entry point (config loading, exit codes, summary)
 ├── scripts/evaluate_error_model.py  # Monte Carlo check of the error model
 ├── results/error_model_eval.json    # its latest output
+├── docs/                      # results.png and the script that draws it
 ├── src/
 │   ├── grbl.py                # serial GRBL protocol
 │   ├── calibrator.py          # 4-element sequence, retries, report + stats
@@ -203,10 +230,15 @@ cnc-calibrator/
 ├── tests/                     # pytest suite (simulator + scripted serial)
 ├── logs/calibration.log       # runtime log (gitignored)
 ├── output/positions.json      # calibration report, plus positions.csv (gitignored)
-├── requirements.txt
-└── pyproject.toml
+├── requirements.txt           # runtime dependencies
+├── requirements-dev.txt       # tests, lint, type checks
+└── pyproject.toml             # package, Ruff, pytest, coverage and mypy settings
 ```
 
 ## Author
 
-**Dmitry Shurkhai** — Manufacturing Data Scientist / Laseronics LLC
+**Dmitrii Shurkhai** — Manufacturing Data Scientist / Laseronics LLC
+
+## License
+
+[MIT](LICENSE)

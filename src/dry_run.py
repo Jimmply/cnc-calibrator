@@ -21,8 +21,9 @@ from calibrator import (
 SYNC_LINE = "G4 P0.01   # wait for motion to finish, then read position"
 
 
-def plan(machine: MachineConfig, elements: list[Element],
-         encoder_config: EncoderConfig | None = None) -> list[str]:
+def plan(
+    machine: MachineConfig, elements: list[Element], encoder_config: EncoderConfig | None = None
+) -> list[str]:
     """Return the ordered list of lines that a real run would send + operational notes."""
     encoder_config = encoder_config or EncoderConfig(enabled=False)
     lines: list[str] = []
@@ -35,8 +36,10 @@ def plan(machine: MachineConfig, elements: list[Element],
 
     for i, element in enumerate(elements, start=1):
         lines.append("")
-        lines.append(f"# === element {i}/{len(elements)}: {element.name} "
-                     f"target=({element.target_x_mm:.3f}, {element.target_y_mm:.3f}) ===")
+        lines.append(
+            f"# === element {i}/{len(elements)}: {element.name} "
+            f"target=({element.target_x_mm:.3f}, {element.target_y_mm:.3f}) ==="
+        )
         lines.append(gcode_safe_z(machine))
         lines.append(gcode_move_xy(machine, element.target_x_mm, element.target_y_mm, travel=False))
         lines.append(SYNC_LINE)
@@ -45,8 +48,10 @@ def plan(machine: MachineConfig, elements: list[Element],
             lines.append(f"# encoder read + tolerance check (tol={encoder_config.tolerance_mm} mm)")
             if encoder_config.max_retries:
                 bx, by = backoff_point(element, encoder_config.retry_backoff_mm)
-                lines.append(f"#   if out of tolerance, up to {encoder_config.max_retries}x: "
-                             f"back off to ({bx:.3f}, {by:.3f}), re-approach, re-check")
+                lines.append(
+                    f"#   if out of tolerance, up to {encoder_config.max_retries}x: "
+                    f"back off to ({bx:.3f}, {by:.3f}), re-approach, re-check"
+                )
             lines.append(f"#   then: {encoder_config.action_on_out_of_tolerance}")
 
         if element.fix_command:

@@ -26,7 +26,7 @@ _XYZ_PATTERN = re.compile(r"([XYZ])(-?\d+\.?\d*)")
 
 @dataclass
 class SimulatedMachineState:
-    x: float = 0.0      # machine coordinates
+    x: float = 0.0  # machine coordinates
     y: float = 0.0
     z: float = 0.0
     state: str = "Idle"
@@ -35,12 +35,15 @@ class SimulatedMachineState:
 class SimulatedGrblSerial:
     """Duck-typed as pyserial.Serial. Just enough to satisfy GrblController."""
 
-    def __init__(self, initial_state: SimulatedMachineState | None = None,
-                 alarm_on_startup: bool = False,
-                 work_offset: tuple[float, float, float] = (0.0, 0.0, 0.0)):
+    def __init__(
+        self,
+        initial_state: SimulatedMachineState | None = None,
+        alarm_on_startup: bool = False,
+        work_offset: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ):
         self.state = initial_state or SimulatedMachineState()
         self.work_offset = work_offset
-        self.history: list[str] = []          # every G-code line received, in order
+        self.history: list[str] = []  # every G-code line received, in order
         self._out_buffer: list[bytes] = []
         self._greeted = False
         self._locked = alarm_on_startup
@@ -92,7 +95,7 @@ class SimulatedGrblSerial:
             self.state.state = "Idle"
             return b"[MSG:Caution: Unlocked]\r\nok\r\n"
         if self._locked:
-            return b"error:9\r\n"   # G-code locked out during alarm
+            return b"error:9\r\n"  # G-code locked out during alarm
         if _MOVE_PATTERN.search(upper):
             ox, oy, oz = self.work_offset
             for axis, val in _XYZ_PATTERN.findall(upper):
@@ -103,7 +106,9 @@ class SimulatedGrblSerial:
                     self.state.y = v + oy
                 elif axis == "Z":
                     self.state.z = v + oz
-            logger.info("[SIM] moved to MPos (%.3f, %.3f, %.3f)", self.state.x, self.state.y, self.state.z)
+            logger.info(
+                "[SIM] moved to MPos (%.3f, %.3f, %.3f)", self.state.x, self.state.y, self.state.z
+            )
         return b"ok\r\n"
 
     def readline(self) -> bytes:

@@ -68,17 +68,21 @@ def test_status_with_substate_is_parsed():
 
 
 def test_status_converts_mpos_to_work_coordinates_with_wco():
-    status = _ctrl(["<Idle|MPos:-40.000,-30.000,-2.000|FS:0,0|WCO:-50.000,-40.000,-7.000>"]).query_status()
+    status = _ctrl(
+        ["<Idle|MPos:-40.000,-30.000,-2.000|FS:0,0|WCO:-50.000,-40.000,-7.000>"]
+    ).query_status()
     assert status.work_x == pytest.approx(10.0)
     assert status.work_y == pytest.approx(10.0)
     assert status.work_z == pytest.approx(5.0)
 
 
 def test_status_in_wpos_mode_uses_last_known_wco():
-    ctrl = _ctrl([
-        "<Idle|WPos:0.000,0.000,0.000|FS:0,0|WCO:-50.000,-40.000,0.000>",
-        "<Idle|WPos:10.000,10.000,5.000|FS:0,0>",     # no WCO on this report
-    ])
+    ctrl = _ctrl(
+        [
+            "<Idle|WPos:0.000,0.000,0.000|FS:0,0|WCO:-50.000,-40.000,0.000>",
+            "<Idle|WPos:10.000,10.000,5.000|FS:0,0>",  # no WCO on this report
+        ]
+    )
     ctrl.query_status()
     status = ctrl.query_status()
     assert status.work_x == pytest.approx(10.0)
@@ -86,7 +90,9 @@ def test_status_in_wpos_mode_uses_last_known_wco():
 
 
 def test_query_status_skips_stray_lines():
-    status = _ctrl(["ok", "[MSG:Reset to continue]", "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"]).query_status()
+    status = _ctrl(
+        ["ok", "[MSG:Reset to continue]", "<Idle|MPos:0.000,0.000,0.000|FS:0,0>"]
+    ).query_status()
     assert status.is_idle
 
 

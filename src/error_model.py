@@ -40,8 +40,22 @@ import math
 from dataclasses import dataclass
 
 # Two-sided 95% critical values of Student's t (no scipy dependency).
-_T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365,
-        8: 2.306, 9: 2.262, 10: 2.228, 12: 2.179, 15: 2.131, 20: 2.086, 30: 2.042}
+_T95 = {
+    1: 12.706,
+    2: 4.303,
+    3: 3.182,
+    4: 2.776,
+    5: 2.571,
+    6: 2.447,
+    7: 2.365,
+    8: 2.306,
+    9: 2.262,
+    10: 2.228,
+    12: 2.179,
+    15: 2.131,
+    20: 2.086,
+    30: 2.042,
+}
 
 
 def t95(dof: int) -> float:
@@ -65,7 +79,7 @@ class ErrorModel:
     b: float
     c: float
     d: float
-    offset_x_mm: float               # measured - commanded at work zero (0, 0)
+    offset_x_mm: float  # measured - commanded at work zero (0, 0)
     offset_y_mm: float
     residuals_mm: list[tuple[float, float]]
     n_points: int
@@ -73,7 +87,7 @@ class ErrorModel:
     ci_scale_x_pct: float | None = None
     ci_scale_y_pct: float | None = None
     ci_squareness_deg: float | None = None
-    noise_source: str | None = None       # "known" (sigma_mm given), "residuals", or None
+    noise_source: str | None = None  # "known" (sigma_mm given), "residuals", or None
 
     @property
     def dof(self) -> int:
@@ -81,15 +95,27 @@ class ErrorModel:
 
     @property
     def scale_x_significant(self) -> bool | None:
-        return None if self.ci_scale_x_pct is None else abs(self.scale_x_error_pct) > self.ci_scale_x_pct
+        return (
+            None
+            if self.ci_scale_x_pct is None
+            else abs(self.scale_x_error_pct) > self.ci_scale_x_pct
+        )
 
     @property
     def scale_y_significant(self) -> bool | None:
-        return None if self.ci_scale_y_pct is None else abs(self.scale_y_error_pct) > self.ci_scale_y_pct
+        return (
+            None
+            if self.ci_scale_y_pct is None
+            else abs(self.scale_y_error_pct) > self.ci_scale_y_pct
+        )
 
     @property
     def squareness_significant(self) -> bool | None:
-        return None if self.ci_squareness_deg is None else abs(self.squareness_error_deg) > self.ci_squareness_deg
+        return (
+            None
+            if self.ci_squareness_deg is None
+            else abs(self.squareness_error_deg) > self.ci_squareness_deg
+        )
 
     @property
     def scale_x(self) -> float:
@@ -143,11 +169,15 @@ class ErrorModel:
     def residual_rms_mm(self) -> float:
         if not self.residuals_mm:
             return 0.0
-        return math.sqrt(sum(rx * rx + ry * ry for rx, ry in self.residuals_mm) / len(self.residuals_mm))
+        return math.sqrt(
+            sum(rx * rx + ry * ry for rx, ry in self.residuals_mm) / len(self.residuals_mm)
+        )
 
     def predict(self, x: float, y: float) -> tuple[float, float]:
-        return (self.a * x + self.b * y + self.offset_x_mm,
-                self.c * x + self.d * y + self.offset_y_mm)
+        return (
+            self.a * x + self.b * y + self.offset_x_mm,
+            self.c * x + self.d * y + self.offset_y_mm,
+        )
 
     def to_dict(self) -> dict:
         return {
@@ -179,7 +209,7 @@ class ErrorModel:
 
 def _solve3(m: list[list[float]], v: list[float]) -> list[float]:
     """Solve a 3x3 linear system with partial pivoting."""
-    aug = [row[:] + [rhs] for row, rhs in zip(m, v, strict=True)]
+    aug = [[*row, rhs] for row, rhs in zip(m, v, strict=True)]
     for col in range(3):
         pivot = max(range(col, 3), key=lambda r: abs(aug[r][col]))
         if abs(aug[pivot][col]) < 1e-12:
@@ -195,9 +225,11 @@ def _solve3(m: list[list[float]], v: list[float]) -> list[float]:
     return out
 
 
-def fit_error_model(commanded: list[tuple[float, float]],
-                    measured: list[tuple[float, float]],
-                    sigma_mm: float | None = None) -> ErrorModel:
+def fit_error_model(
+    commanded: list[tuple[float, float]],
+    measured: list[tuple[float, float]],
+    sigma_mm: float | None = None,
+) -> ErrorModel:
     """Least-squares affine fit of measured positions against commanded ones (mm).
 
     ``sigma_mm`` is the encoder's known per-axis noise (1 standard deviation).
@@ -223,8 +255,12 @@ def fit_error_model(commanded: list[tuple[float, float]],
     if trace == 0 or det / (trace * trace) < 1e-9:
         raise DegenerateLayoutError("calibration points lie on one line")
 
-    ax, bx, tx = _solve3(ata, [sum(r[i] * m[0] for r, m in zip(rows, measured, strict=True)) for i in range(3)])
-    ay, by, ty = _solve3(ata, [sum(r[i] * m[1] for r, m in zip(rows, measured, strict=True)) for i in range(3)])
+    ax, bx, tx = _solve3(
+        ata, [sum(r[i] * m[0] for r, m in zip(rows, measured, strict=True)) for i in range(3)]
+    )
+    ay, by, ty = _solve3(
+        ata, [sum(r[i] * m[1] for r, m in zip(rows, measured, strict=True)) for i in range(3)]
+    )
 
     residuals = []
     for (x, y), (mx, my) in zip(commanded, measured, strict=True):
@@ -233,7 +269,10 @@ def fit_error_model(commanded: list[tuple[float, float]],
         residuals.append((mx - px, my - py))
 
     model = ErrorModel(
-        a=ax, b=bx, c=ay, d=by,
+        a=ax,
+        b=bx,
+        c=ay,
+        d=by,
         offset_x_mm=tx - ax * cx - bx * cy,
         offset_y_mm=ty - ay * cx - by * cy,
         residuals_mm=residuals,
@@ -250,7 +289,7 @@ def fit_error_model(commanded: list[tuple[float, float]],
         model.noise_source = "residuals"
     else:
         return model
-    inv_xx = _solve3(ata, [1.0, 0.0, 0.0])[0]     # diagonal of (A^T A)^-1
+    inv_xx = _solve3(ata, [1.0, 0.0, 0.0])[0]  # diagonal of (A^T A)^-1
     inv_yy = _solve3(ata, [0.0, 1.0, 0.0])[1]
     # Small-error linearisation: scale_x ~ a, scale_y ~ d, squareness ~ -(b + c) rad.
     # b comes from the X equation and c from the Y equation, so their variances add.

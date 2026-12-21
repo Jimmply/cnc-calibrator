@@ -97,8 +97,11 @@ def build_encoder_config(cfg: dict) -> EncoderConfig:
         action_on_out_of_tolerance=str(_get(cfg, "encoder.action_on_out_of_tolerance", "warn")),
         max_retries=int(_num(cfg, "encoder.max_retries", 0)),
         retry_backoff_mm=_num(cfg, "encoder.retry_backoff_mm", 1.0),
-        repeatability_mm=(None if _get(cfg, "encoder.repeatability_mm", None) is None
-                          else _num(cfg, "encoder.repeatability_mm")),
+        repeatability_mm=(
+            None
+            if _get(cfg, "encoder.repeatability_mm", None) is None
+            else _num(cfg, "encoder.repeatability_mm")
+        ),
     )
 
 
@@ -131,8 +134,9 @@ def build_encoder(cfg: dict, simulate_hardware: bool):
     port = str(_get(cfg, "encoder.serial.port"))
     baud = int(_num(cfg, "encoder.serial.baudrate", 9600))
     logger.info("using SerialEncoder at %s @ %d", port, baud)
-    return SerialEncoder(port=port, baudrate=baud,
-                         timeout=_num(cfg, "encoder.serial.timeout_seconds", 2.0)), ec
+    return SerialEncoder(
+        port=port, baudrate=baud, timeout=_num(cfg, "encoder.serial.timeout_seconds", 2.0)
+    ), ec
 
 
 def build_elements(cfg: dict) -> list[Element]:
@@ -143,14 +147,16 @@ def build_elements(cfg: dict) -> list[Element]:
     for i, e in enumerate(raw):
         if not isinstance(e, dict):
             raise ConfigError(f"elements[{i}] must be a mapping")
-        fix = e.get("fix_action") or {}   # tolerate `fix_action:` left empty / null
-        elements.append(Element(
-            name=str(_get(e, "name")),
-            target_x_mm=_num(e, "target_x_mm"),
-            target_y_mm=_num(e, "target_y_mm"),
-            wait_for_operator=bool(fix.get("wait_for_operator", True)),
-            fix_command=fix.get("command"),
-        ))
+        fix = e.get("fix_action") or {}  # tolerate `fix_action:` left empty / null
+        elements.append(
+            Element(
+                name=str(_get(e, "name")),
+                target_x_mm=_num(e, "target_x_mm"),
+                target_y_mm=_num(e, "target_y_mm"),
+                wait_for_operator=bool(fix.get("wait_for_operator", True)),
+                fix_command=fix.get("command"),
+            )
+        )
     return elements
 
 
@@ -159,6 +165,7 @@ def open_serial(cfg: dict, port_override: str | None, simulate: bool):
         logger.info("SIMULATOR MODE — no real machine will be moved.")
         return SimulatedGrblSerial()
     import serial  # imported here so simulate mode doesn't require pyserial
+
     port = port_override or str(_get(cfg, "serial.port"))
     baud = int(_num(cfg, "serial.baudrate", 115200))
     logger.info("opening serial port %s @ %d baud", port, baud)
@@ -166,8 +173,11 @@ def open_serial(cfg: dict, port_override: str | None, simulate: bool):
 
 
 def print_summary(calibrator: Calibrator, completed: bool) -> None:
-    title = "DONE — all elements calibrated" if completed else (
-        f"STOPPED — {len(calibrator.results)}/{len(calibrator.elements)} elements calibrated")
+    title = (
+        "DONE — all elements calibrated"
+        if completed
+        else (f"STOPPED — {len(calibrator.results)}/{len(calibrator.elements)} elements calibrated")
+    )
     print("\n" + "=" * 60)
     print(f"  {title}")
     print("=" * 60)
@@ -175,29 +185,43 @@ def print_summary(calibrator: Calibrator, completed: bool) -> None:
         d = r.to_dict()
         grbl = d["grbl_reported"]
         enc = d["encoder_measured"]
-        enc_str = (f"enc=({enc['x_mm']:>6.2f},{enc['y_mm']:>6.2f})"
-                   f" {'OK ' if d['within_tolerance'] else 'OOT'}" if enc else "enc=disabled")
+        enc_str = (
+            f"enc=({enc['x_mm']:>6.2f},{enc['y_mm']:>6.2f})"
+            f" {'OK ' if d['within_tolerance'] else 'OOT'}"
+            if enc
+            else "enc=disabled"
+        )
         retry = f"  ({r.attempts} tries)" if r.attempts > 1 else ""
-        print(f"  {d['element']:<15}  target=({d['target']['x_mm']:>6.2f},{d['target']['y_mm']:>6.2f})  "
-              f"grbl=({grbl['x_mm']:>6.2f},{grbl['y_mm']:>6.2f})  {enc_str}{retry}")
+        print(
+            f"  {d['element']:<15}  target=({d['target']['x_mm']:>6.2f},{d['target']['y_mm']:>6.2f})  "
+            f"grbl=({grbl['x_mm']:>6.2f},{grbl['y_mm']:>6.2f})  {enc_str}{retry}"
+        )
 
     stats = calibrator.summary_stats()
     if stats:
         tvg = stats["target_vs_grbl"]
-        print(f"\n  target-vs-grbl deltas: "
-              f"X mean|abs|={tvg['x']['mean_abs']:.3f} max={tvg['x']['max_abs']:.3f}  "
-              f"Y mean|abs|={tvg['y']['mean_abs']:.3f} max={tvg['y']['max_abs']:.3f}  (mm)")
+        print(
+            f"\n  target-vs-grbl deltas: "
+            f"X mean|abs|={tvg['x']['mean_abs']:.3f} max={tvg['x']['max_abs']:.3f}  "
+            f"Y mean|abs|={tvg['y']['mean_abs']:.3f} max={tvg['y']['max_abs']:.3f}  (mm)"
+        )
         if "grbl_vs_encoder" in stats:
             gve = stats["grbl_vs_encoder"]
-            print(f"  grbl-vs-encoder deltas: "
-                  f"X mean={gve['x']['mean']:+.3f} max|abs|={gve['x']['max_abs']:.3f}  "
-                  f"Y mean={gve['y']['mean']:+.3f} max|abs|={gve['y']['max_abs']:.3f}  "
-                  f"max radial={gve['max_radial']:.3f}  (mm)")
-            print(f"  out of tolerance: {gve['n_out_of_tolerance']}/{stats['n_elements']}  "
-                  f"retried: {gve['n_retried']}")
+            print(
+                f"  grbl-vs-encoder deltas: "
+                f"X mean={gve['x']['mean']:+.3f} max|abs|={gve['x']['max_abs']:.3f}  "
+                f"Y mean={gve['y']['mean']:+.3f} max|abs|={gve['y']['max_abs']:.3f}  "
+                f"max radial={gve['max_radial']:.3f}  (mm)"
+            )
+            print(
+                f"  out of tolerance: {gve['n_out_of_tolerance']}/{stats['n_elements']}  "
+                f"retried: {gve['n_retried']}"
+            )
         em = stats.get("error_model")
         if em:
-            print(f"\n  error model (fit on {em['n_points']} points, residual rms {em['residual_rms_mm']:.3f} mm):")
+            print(
+                f"\n  error model (fit on {em['n_points']} points, residual rms {em['residual_rms_mm']:.3f} mm):"
+            )
             for line in format_error_model(em):
                 print("    " + line)
     print("=" * 60 + "\n")
@@ -217,17 +241,30 @@ def format_error_model(em: dict) -> list[str]:
         if sig[f"scale_{axis}"] is False:
             lines.append(f"{head}  -> within noise, leave {setting} as is")
         else:
-            lines.append(f"{head}  -> multiply {setting} by {em[f'steps_per_mm_factor_{axis}']:.5f}")
-    sq = (f"squareness {em['squareness_error_deg']:+.4f}{_ci(ci['squareness_deg'], '', 4)} deg "
-          f"({em['squareness_mm_per_100mm']:+.3f} mm per 100 mm)")
-    lines.append(sq + ("  -> within noise" if sig["squareness"] is False else "  -> mechanical, check the gantry"))
+            lines.append(
+                f"{head}  -> multiply {setting} by {em[f'steps_per_mm_factor_{axis}']:.5f}"
+            )
+    sq = (
+        f"squareness {em['squareness_error_deg']:+.4f}{_ci(ci['squareness_deg'], '', 4)} deg "
+        f"({em['squareness_mm_per_100mm']:+.3f} mm per 100 mm)"
+    )
+    lines.append(
+        sq
+        + (
+            "  -> within noise"
+            if sig["squareness"] is False
+            else "  -> mechanical, check the gantry"
+        )
+    )
     off = em["offset_at_work_zero_mm"]
     lines.append(f"offset at work zero X {off['x']:+.3f} Y {off['y']:+.3f} mm")
     if em["noise_source"] is None:
         lines.append("no intervals: add a calibration point or set encoder.repeatability_mm")
     elif em["noise_source"] == "residuals" and em["degrees_of_freedom"] < 4:
-        lines.append(f"intervals estimated from only {em['degrees_of_freedom']} degrees of freedom: "
-                     "set encoder.repeatability_mm or add points for steadier ones")
+        lines.append(
+            f"intervals estimated from only {em['degrees_of_freedom']} degrees of freedom: "
+            "set encoder.repeatability_mm or add points for steadier ones"
+        )
     return lines
 
 
@@ -235,32 +272,48 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="CNC 4-element calibrator (GRBL)")
     parser.add_argument("--config", default=str(REPO_ROOT / "config" / "calibration.yaml"))
     parser.add_argument("--port", help="Override serial port from config")
-    parser.add_argument("--output", help="Where to write the JSON report (a .csv is written next to it). "
-                                         "Defaults to output.positions_file in the config.")
+    parser.add_argument(
+        "--output",
+        help="Where to write the JSON report (a .csv is written next to it). "
+        "Defaults to output.positions_file in the config.",
+    )
     parser.add_argument("--simulate", action="store_true", help="Run against built-in simulator")
-    parser.add_argument("--no-confirm", action="store_true", help="Skip the safety confirmation prompt")
-    parser.add_argument("--auto", action="store_true",
-                        help="Skip per-element operator prompts (auto-advance). Useful for simulator "
-                             "dry runs and unattended calibration cycles.")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Print every G-code command that would be sent, without opening the "
-                             "serial port. No motion, no hardware.")
+    parser.add_argument(
+        "--no-confirm", action="store_true", help="Skip the safety confirmation prompt"
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Skip per-element operator prompts (auto-advance). Useful for simulator "
+        "dry runs and unattended calibration cycles.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print every G-code command that would be sent, without opening the "
+        "serial port. No motion, no hardware.",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s | %(levelname)s | %(message)s")
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s",
+    )
 
     try:
         cfg = load_config(Path(args.config))
         machine = build_machine_config(cfg)
         elements = build_elements(cfg)
         encoder_config = build_encoder_config(cfg)
-        out_path = Path(args.output) if args.output else REPO_ROOT / str(
-            _get(cfg, "output.positions_file", "output/positions.json"))
+        out_path = (
+            Path(args.output)
+            if args.output
+            else REPO_ROOT / str(_get(cfg, "output.positions_file", "output/positions.json"))
+        )
         # Check targets before printing a plan or touching a port.
         validate_elements(machine, elements)
     except (ConfigError, OutOfBoundsError) as exc:
@@ -272,7 +325,9 @@ def main(argv: list[str] | None = None) -> int:
         log_path = REPO_ROOT / str(log_file)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         handler = logging.FileHandler(log_path)
-        handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s"))
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+        )
         logging.getLogger().addHandler(handler)
 
     if args.auto:
@@ -280,13 +335,17 @@ def main(argv: list[str] | None = None) -> int:
             e.wait_for_operator = False
 
     print("\n" + "=" * 60)
-    print(f"  {len(elements)}-element CNC calibration — "
-          f"{machine.work_area_x:g}×{machine.work_area_y:g} mm")
+    print(
+        f"  {len(elements)}-element CNC calibration — "
+        f"{machine.work_area_x:g}×{machine.work_area_y:g} mm"
+    )
     print("=" * 60)
     for i, e in enumerate(elements, start=1):
         print(f"  {i}. {e.name:<15}  ->  X={e.target_x_mm:>6.2f}  Y={e.target_y_mm:>6.2f}")
-    print(f"  home_first={machine.home_first}  safe_Z={machine.safe_z}  "
-          f"feed={machine.feed_rate:g}mm/min  simulate={args.simulate}")
+    print(
+        f"  home_first={machine.home_first}  safe_Z={machine.safe_z}  "
+        f"feed={machine.feed_rate:g}mm/min  simulate={args.simulate}"
+    )
     print("=" * 60 + "\n")
 
     if args.dry_run:
@@ -314,8 +373,9 @@ def main(argv: list[str] | None = None) -> int:
     ser = open_serial(cfg, args.port, args.simulate)
     wake_delay = 0.0 if args.simulate else _num(cfg, "startup.wake_delay_seconds", 2.0)
     controller = GrblController(ser, wake_delay_seconds=wake_delay)
-    calibrator = Calibrator(controller, machine, elements,
-                            encoder=encoder, encoder_config=encoder_config)
+    calibrator = Calibrator(
+        controller, machine, elements, encoder=encoder, encoder_config=encoder_config
+    )
 
     exit_code, error = EXIT_OK, None
     try:

@@ -16,24 +16,22 @@ logger = logging.getLogger(__name__)
 # The state can carry a sub-state ("Hold:0", "Door:1"), and the position is
 # either MPos (machine) or WPos (work) depending on the $10 setting.
 _STATE_PATTERN = re.compile(r"^<(?P<state>[A-Za-z]+)(?::\d+)?\|")
-_POS_PATTERN = re.compile(
-    r"(?P<kind>MPos|WPos):(?P<x>-?[\d.]+),(?P<y>-?[\d.]+),(?P<z>-?[\d.]+)"
-)
+_POS_PATTERN = re.compile(r"(?P<kind>MPos|WPos):(?P<x>-?[\d.]+),(?P<y>-?[\d.]+),(?P<z>-?[\d.]+)")
 _WCO_PATTERN = re.compile(r"WCO:(?P<x>-?[\d.]+),(?P<y>-?[\d.]+),(?P<z>-?[\d.]+)")
 
 # GRBL only sends WCO every 10 (idle) to 30 (busy) status reports, so this
 # many consecutive queries is guaranteed to include one.
 _WCO_REFRESH_QUERIES = 32
 
-DEFAULT_COMMAND_TIMEOUT = 10.0   # seconds to wait for `ok` on an ordinary line
+DEFAULT_COMMAND_TIMEOUT = 10.0  # seconds to wait for `ok` on an ordinary line
 HOMING_TIMEOUT = 180.0
 MOTION_TIMEOUT = 60.0
 
 
 @dataclass
 class MachineStatus:
-    state: str          # "Idle" | "Run" | "Hold" | "Alarm" | "Home" | "Door" | ...
-    mpos_x: float       # machine coordinates
+    state: str  # "Idle" | "Run" | "Hold" | "Alarm" | "Home" | "Door" | ...
+    mpos_x: float  # machine coordinates
     mpos_y: float
     mpos_z: float
     wco_x: float = 0.0  # work coordinate offset (MPos - WPos)
@@ -78,8 +76,12 @@ class GrblError(RuntimeError):
 class GrblController:
     """Minimal GRBL client. Sends G-code line by line and waits for each `ok`."""
 
-    def __init__(self, serial: SerialLike, wake_delay_seconds: float = 2.0,
-                 command_timeout: float = DEFAULT_COMMAND_TIMEOUT):
+    def __init__(
+        self,
+        serial: SerialLike,
+        wake_delay_seconds: float = 2.0,
+        command_timeout: float = DEFAULT_COMMAND_TIMEOUT,
+    ):
         self._ser = serial
         self._wake_delay = wake_delay_seconds
         self._command_timeout = command_timeout
@@ -162,12 +164,16 @@ class GrblController:
 
         px, py, pz = float(pos_match["x"]), float(pos_match["y"]), float(pos_match["z"])
         if pos_match["kind"] == "WPos":
-            px, py, pz = px + wx, py + wy, pz + wz   # convert to machine coordinates
+            px, py, pz = px + wx, py + wy, pz + wz  # convert to machine coordinates
 
         return MachineStatus(
             state=state_match["state"],
-            mpos_x=px, mpos_y=py, mpos_z=pz,
-            wco_x=wx, wco_y=wy, wco_z=wz,
+            mpos_x=px,
+            mpos_y=py,
+            mpos_z=pz,
+            wco_x=wx,
+            wco_y=wy,
+            wco_z=wz,
         )
 
     def refresh_work_offset(self) -> bool:
@@ -183,7 +189,9 @@ class GrblController:
         logger.warning("GRBL never reported a work coordinate offset; assuming WCO = 0")
         return False
 
-    def wait_until_idle(self, poll_interval: float = 0.2, timeout: float = MOTION_TIMEOUT) -> MachineStatus:
+    def wait_until_idle(
+        self, poll_interval: float = 0.2, timeout: float = MOTION_TIMEOUT
+    ) -> MachineStatus:
         """Poll `?` until state == Idle. Raises on timeout or Alarm."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

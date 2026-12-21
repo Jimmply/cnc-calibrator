@@ -38,9 +38,9 @@ class Element:
 class MachineConfig:
     work_area_x: float
     work_area_y: float
-    feed_rate: float                 # mm/min for calibration moves
-    travel_feed_rate: float          # mm/min for rapid travel
-    safe_z: float                    # raise Z before every X/Y move
+    feed_rate: float  # mm/min for calibration moves
+    travel_feed_rate: float  # mm/min for rapid travel
+    safe_z: float  # raise Z before every X/Y move
     init_gcode: list[str] = field(default_factory=lambda: ["G21", "G90"])
     home_first: bool = True
     return_to_origin: bool = True
@@ -58,10 +58,12 @@ class MachineConfig:
 class EncoderConfig:
     enabled: bool = False
     tolerance_mm: float = 0.05
-    action_on_out_of_tolerance: str = "warn"   # "warn" | "abort" | "prompt"
-    max_retries: int = 0                        # re-approach this many times before applying the action
-    retry_backoff_mm: float = 1.0               # how far to back off before each re-approach
-    repeatability_mm: float | None = None       # encoder noise (1 sigma); sharpens the error model's intervals
+    action_on_out_of_tolerance: str = "warn"  # "warn" | "abort" | "prompt"
+    max_retries: int = 0  # re-approach this many times before applying the action
+    retry_backoff_mm: float = 1.0  # how far to back off before each re-approach
+    repeatability_mm: float | None = (
+        None  # encoder noise (1 sigma); sharpens the error model's intervals
+    )
 
     def __post_init__(self) -> None:
         # A typo such as "abrot" used to fall through to "warn" at the moment of the
@@ -76,13 +78,19 @@ class EncoderConfig:
         if self.max_retries < 0:
             raise ConfigError(f"encoder.max_retries must be >= 0, got {self.max_retries!r}")
         if not (math.isfinite(self.retry_backoff_mm) and self.retry_backoff_mm >= 0):
-            raise ConfigError(f"encoder.retry_backoff_mm must be >= 0, got {self.retry_backoff_mm!r}")
+            raise ConfigError(
+                f"encoder.retry_backoff_mm must be >= 0, got {self.retry_backoff_mm!r}"
+            )
         if self.repeatability_mm is not None and not (
-                math.isfinite(self.repeatability_mm) and self.repeatability_mm > 0):
-            raise ConfigError(f"encoder.repeatability_mm must be positive, got {self.repeatability_mm!r}")
+            math.isfinite(self.repeatability_mm) and self.repeatability_mm > 0
+        ):
+            raise ConfigError(
+                f"encoder.repeatability_mm must be positive, got {self.repeatability_mm!r}"
+            )
 
 
 # --- G-code formatting, shared with the dry-run planner so the two can't drift ---
+
 
 def fmt_feed(feed: float) -> str:
     return f"{feed:.1f}".rstrip("0").rstrip(".")
@@ -110,13 +118,13 @@ class CalibrationResult:
     element_name: str
     target_x: float
     target_y: float
-    grbl_x: float                   # what GRBL reports, in work coordinates
+    grbl_x: float  # what GRBL reports, in work coordinates
     grbl_y: float
-    encoder_x: float | None         # what the external encoder measured (None if disabled)
+    encoder_x: float | None  # what the external encoder measured (None if disabled)
     encoder_y: float | None
-    within_tolerance: bool | None   # None if encoder disabled
+    within_tolerance: bool | None  # None if encoder disabled
     timestamp: str
-    attempts: int = 1               # moves needed (1 + retries used)
+    attempts: int = 1  # moves needed (1 + retries used)
 
     def to_dict(self) -> dict:
         return {
@@ -125,7 +133,8 @@ class CalibrationResult:
             "grbl_reported": {"x_mm": self.grbl_x, "y_mm": self.grbl_y},
             "encoder_measured": (
                 {"x_mm": self.encoder_x, "y_mm": self.encoder_y}
-                if self.encoder_x is not None else None
+                if self.encoder_x is not None
+                else None
             ),
             "delta_target_vs_grbl_mm": {
                 "x": self.grbl_x - self.target_x,
@@ -133,7 +142,8 @@ class CalibrationResult:
             },
             "delta_grbl_vs_encoder_mm": (
                 {"x": self.encoder_x - self.grbl_x, "y": self.encoder_y - self.grbl_y}
-                if self.encoder_x is not None else None
+                if self.encoder_x is not None and self.encoder_y is not None
+                else None
             ),
             "within_tolerance": self.within_tolerance,
             "attempts": self.attempts,
@@ -218,28 +228,32 @@ class Calibrator:
             self.controller.send(element.fix_command)
 
         if element.wait_for_operator:
-            measured = (f"measured=({encoder_x:.3f},{encoder_y:.3f}), "
-                        if encoder_x is not None else "")
+            measured = (
+                f"measured=({encoder_x:.3f},{encoder_y:.3f}), " if encoder_x is not None else ""
+            )
             self._prompt(
                 f"'{element.name}' at ({grbl_x:.3f},{grbl_y:.3f}), {measured}"
                 f"fix the fixture, then press ENTER..."
             )
 
-        self.results.append(CalibrationResult(
-            element_name=element.name,
-            target_x=element.target_x_mm,
-            target_y=element.target_y_mm,
-            grbl_x=grbl_x,
-            grbl_y=grbl_y,
-            encoder_x=encoder_x,
-            encoder_y=encoder_y,
-            within_tolerance=within_tol,
-            timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            attempts=attempts,
-        ))
+        self.results.append(
+            CalibrationResult(
+                element_name=element.name,
+                target_x=element.target_x_mm,
+                target_y=element.target_y_mm,
+                grbl_x=grbl_x,
+                grbl_y=grbl_y,
+                encoder_x=encoder_x,
+                encoder_y=encoder_y,
+                within_tolerance=within_tol,
+                timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                attempts=attempts,
+            )
+        )
 
     def _move_and_verify(
-        self, element: Element,
+        self,
+        element: Element,
     ) -> tuple[float, float, float | None, float | None, bool | None, int]:
         """Move to target; if the encoder disagrees, back off and re-approach up to max_retries times.
 
@@ -259,18 +273,27 @@ class Calibrator:
             if attempt > 1:
                 bx, by = backoff_point(element, self.encoder_config.retry_backoff_mm)
                 self.controller.send(gcode_move_xy(self.machine, bx, by, travel=False))
-            self.controller.send(gcode_move_xy(self.machine, element.target_x_mm, element.target_y_mm, travel=False))
+            self.controller.send(
+                gcode_move_xy(self.machine, element.target_x_mm, element.target_y_mm, travel=False)
+            )
             status = self.controller.wait_for_motion_complete()
             grbl_x, grbl_y = status.work_x, status.work_y
             logger.info(
                 "attempt %d/%d: GRBL (%.3f, %.3f); target (%.3f, %.3f); delta (%+.3f, %+.3f)",
-                attempt, attempts, grbl_x, grbl_y, element.target_x_mm, element.target_y_mm,
-                grbl_x - element.target_x_mm, grbl_y - element.target_y_mm,
+                attempt,
+                attempts,
+                grbl_x,
+                grbl_y,
+                element.target_x_mm,
+                element.target_y_mm,
+                grbl_x - element.target_x_mm,
+                grbl_y - element.target_y_mm,
             )
 
             if not verify:
                 return grbl_x, grbl_y, None, None, None, attempt
 
+            assert self.encoder is not None  # verify is only true with an encoder
             reading = self.encoder.read(hint_x=grbl_x, hint_y=grbl_y)
             check = check_tolerance(grbl_x, grbl_y, reading, self.encoder_config.tolerance_mm)
             encoder_x, encoder_y, within_tol = reading.x_mm, reading.y_mm, check.within_tolerance
@@ -279,7 +302,9 @@ class Calibrator:
             if check.within_tolerance:
                 return grbl_x, grbl_y, encoder_x, encoder_y, within_tol, attempt
             if attempt < attempts:
-                logger.warning("out of tolerance on attempt %d/%d, backing off and retrying", attempt, attempts)
+                logger.warning(
+                    "out of tolerance on attempt %d/%d, backing off and retrying", attempt, attempts
+                )
 
         self._handle_tolerance_violation(element, check)
         return grbl_x, grbl_y, encoder_x, encoder_y, within_tol, attempts
@@ -288,7 +313,12 @@ class Calibrator:
         tag = "OK" if check.within_tolerance else "OUT-OF-TOL"
         logger.info(
             "encoder %s: measured=(%.3f, %.3f) delta_vs_grbl=(%+.3f, %+.3f) tol=%.3fmm",
-            tag, check.measured_x, check.measured_y, check.delta_x, check.delta_y, check.tolerance_mm,
+            tag,
+            check.measured_x,
+            check.measured_y,
+            check.delta_x,
+            check.delta_y,
+            check.tolerance_mm,
         )
 
     def _handle_tolerance_violation(self, element: Element, check: ToleranceCheck) -> None:
@@ -325,30 +355,46 @@ class Calibrator:
         csv_path = path.with_suffix(".csv")
         with open(csv_path, "w", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow([
-                "element", "target_x", "target_y",
-                "grbl_x", "grbl_y",
-                "encoder_x", "encoder_y",
-                "delta_target_vs_grbl_x", "delta_target_vs_grbl_y",
-                "delta_grbl_vs_encoder_x", "delta_grbl_vs_encoder_y",
-                "within_tolerance", "attempts", "timestamp",
-            ])
+            writer.writerow(
+                [
+                    "element",
+                    "target_x",
+                    "target_y",
+                    "grbl_x",
+                    "grbl_y",
+                    "encoder_x",
+                    "encoder_y",
+                    "delta_target_vs_grbl_x",
+                    "delta_target_vs_grbl_y",
+                    "delta_grbl_vs_encoder_x",
+                    "delta_grbl_vs_encoder_y",
+                    "within_tolerance",
+                    "attempts",
+                    "timestamp",
+                ]
+            )
             for r in self.results:
                 d = r.to_dict()
                 enc = d["encoder_measured"]
                 enc_delta = d["delta_grbl_vs_encoder_mm"]
-                writer.writerow([
-                    d["element"], d["target"]["x_mm"], d["target"]["y_mm"],
-                    d["grbl_reported"]["x_mm"], d["grbl_reported"]["y_mm"],
-                    enc["x_mm"] if enc else "",
-                    enc["y_mm"] if enc else "",
-                    d["delta_target_vs_grbl_mm"]["x"], d["delta_target_vs_grbl_mm"]["y"],
-                    enc_delta["x"] if enc_delta else "",
-                    enc_delta["y"] if enc_delta else "",
-                    "" if d["within_tolerance"] is None else d["within_tolerance"],
-                    d["attempts"],
-                    d["timestamp"],
-                ])
+                writer.writerow(
+                    [
+                        d["element"],
+                        d["target"]["x_mm"],
+                        d["target"]["y_mm"],
+                        d["grbl_reported"]["x_mm"],
+                        d["grbl_reported"]["y_mm"],
+                        enc["x_mm"] if enc else "",
+                        enc["y_mm"] if enc else "",
+                        d["delta_target_vs_grbl_mm"]["x"],
+                        d["delta_target_vs_grbl_mm"]["y"],
+                        enc_delta["x"] if enc_delta else "",
+                        enc_delta["y"] if enc_delta else "",
+                        "" if d["within_tolerance"] is None else d["within_tolerance"],
+                        d["attempts"],
+                        d["timestamp"],
+                    ]
+                )
         logger.info("saved calibration positions (csv) -> %s", csv_path)
 
     def summary_stats(self) -> dict:
@@ -359,10 +405,10 @@ class Calibrator:
         def _stats(values: list[float]) -> dict:
             abs_vals = [abs(v) for v in values]
             return {
-                "mean": statistics.fmean(values),          # signed: a systematic offset shows here
+                "mean": statistics.fmean(values),  # signed: a systematic offset shows here
                 "mean_abs": statistics.fmean(abs_vals),
                 "max_abs": max(abs_vals),
-                "std": statistics.stdev(values) if len(values) > 1 else 0.0,   # sample std
+                "std": statistics.stdev(values) if len(values) > 1 else 0.0,  # sample std
             }
 
         target_grbl_dx = [r.grbl_x - r.target_x for r in self.results]
@@ -376,12 +422,14 @@ class Calibrator:
         }
         with_enc = [r for r in self.results if r.encoder_x is not None]
         if with_enc:
-            enc_dx = [r.encoder_x - r.grbl_x for r in with_enc]
-            enc_dy = [r.encoder_y - r.grbl_y for r in with_enc]
+            enc_dx = [r.encoder_x - r.grbl_x for r in with_enc if r.encoder_x is not None]
+            enc_dy = [r.encoder_y - r.grbl_y for r in with_enc if r.encoder_y is not None]
             out["grbl_vs_encoder"] = {
                 "x": _stats(enc_dx),
                 "y": _stats(enc_dy),
-                "max_radial": max(math.hypot(dx, dy) for dx, dy in zip(enc_dx, enc_dy, strict=True)),
+                "max_radial": max(
+                    math.hypot(dx, dy) for dx, dy in zip(enc_dx, enc_dy, strict=True)
+                ),
                 "n_out_of_tolerance": sum(1 for r in with_enc if r.within_tolerance is False),
                 "n_retried": sum(1 for r in with_enc if r.attempts > 1),
             }
@@ -394,9 +442,11 @@ class Calibrator:
         """Fit scale / squareness / offset from the encoder readings, or None if it can't be fitted."""
         with_enc = [r for r in self.results if r.encoder_x is not None]
         try:
-            return fit_error_model([(r.grbl_x, r.grbl_y) for r in with_enc],
-                                   [(r.encoder_x, r.encoder_y) for r in with_enc],
-                                   sigma_mm=self.encoder_config.repeatability_mm)
+            return fit_error_model(
+                [(r.grbl_x, r.grbl_y) for r in with_enc],
+                [(r.encoder_x, r.encoder_y) for r in with_enc],
+                sigma_mm=self.encoder_config.repeatability_mm,
+            )
         except DegenerateLayoutError as exc:
             logger.info("error model not fitted: %s", exc)
             return None

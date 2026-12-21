@@ -21,3 +21,8 @@ output/*.csv
 .idea/
 .vscode/
 *.swp
+
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/

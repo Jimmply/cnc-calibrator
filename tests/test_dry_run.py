@@ -8,15 +8,20 @@ from dry_run import plan
 
 def _machine() -> MachineConfig:
     return MachineConfig(
-        work_area_x=59.0, work_area_y=59.0,
-        feed_rate=500.0, travel_feed_rate=1500.0, safe_z=5.0,
-        init_gcode=["G21", "G90"], home_first=True, return_to_origin=True,
+        work_area_x=59.0,
+        work_area_y=59.0,
+        feed_rate=500.0,
+        travel_feed_rate=1500.0,
+        safe_z=5.0,
+        init_gcode=["G21", "G90"],
+        home_first=True,
+        return_to_origin=True,
     )
 
 
 def _elements() -> list[Element]:
     return [
-        Element("front-left",  10.0, 10.0, wait_for_operator=True),
+        Element("front-left", 10.0, 10.0, wait_for_operator=True),
         Element("front-right", 49.0, 10.0, wait_for_operator=False, fix_command="M62 P0"),
     ]
 

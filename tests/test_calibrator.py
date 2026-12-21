@@ -11,20 +11,23 @@ from simulator import SimulatedGrblSerial
 
 def _default_machine() -> MachineConfig:
     return MachineConfig(
-        work_area_x=59.0, work_area_y=59.0,
-        feed_rate=500.0, travel_feed_rate=1500.0,
+        work_area_x=59.0,
+        work_area_y=59.0,
+        feed_rate=500.0,
+        travel_feed_rate=1500.0,
         safe_z=5.0,
         init_gcode=["G21", "G90"],
-        home_first=True, return_to_origin=True,
+        home_first=True,
+        return_to_origin=True,
     )
 
 
 def _default_elements() -> list[Element]:
     return [
-        Element("front-left",  10.0, 10.0, wait_for_operator=False),
+        Element("front-left", 10.0, 10.0, wait_for_operator=False),
         Element("front-right", 49.0, 10.0, wait_for_operator=False),
-        Element("back-right",  49.0, 49.0, wait_for_operator=False),
-        Element("back-left",   10.0, 49.0, wait_for_operator=False),
+        Element("back-right", 49.0, 49.0, wait_for_operator=False),
+        Element("back-left", 10.0, 49.0, wait_for_operator=False),
     ]
 
 

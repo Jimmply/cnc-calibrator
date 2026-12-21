@@ -30,9 +30,14 @@ class FlakyEncoder:
 
 def _machine() -> MachineConfig:
     return MachineConfig(
-        work_area_x=59.0, work_area_y=59.0,
-        feed_rate=500.0, travel_feed_rate=1500.0, safe_z=5.0,
-        init_gcode=["G21", "G90"], home_first=True, return_to_origin=True,
+        work_area_x=59.0,
+        work_area_y=59.0,
+        feed_rate=500.0,
+        travel_feed_rate=1500.0,
+        safe_z=5.0,
+        init_gcode=["G21", "G90"],
+        home_first=True,
+        return_to_origin=True,
     )
 
 
@@ -44,10 +49,10 @@ def test_retry_recovers_after_transient_failure():
     ser = SimulatedGrblSerial()
     ctrl = GrblController(ser, wake_delay_seconds=0.0)
     enc = FlakyEncoder(fail_first_n=1)
-    cfg = EncoderConfig(enabled=True, tolerance_mm=0.05,
-                        action_on_out_of_tolerance="abort", max_retries=2)
-    cal = Calibrator(ctrl, _machine(), _one_element(),
-                     encoder=enc, encoder_config=cfg)
+    cfg = EncoderConfig(
+        enabled=True, tolerance_mm=0.05, action_on_out_of_tolerance="abort", max_retries=2
+    )
+    cal = Calibrator(ctrl, _machine(), _one_element(), encoder=enc, encoder_config=cfg)
     results = cal.run()  # should NOT raise — retry saves us
     assert len(results) == 1
     assert results[0].within_tolerance is True
@@ -58,10 +63,10 @@ def test_retry_gives_up_and_aborts_after_max_retries():
     ser = SimulatedGrblSerial()
     ctrl = GrblController(ser, wake_delay_seconds=0.0)
     enc = FlakyEncoder(fail_first_n=99)  # always fails
-    cfg = EncoderConfig(enabled=True, tolerance_mm=0.05,
-                        action_on_out_of_tolerance="abort", max_retries=2)
-    cal = Calibrator(ctrl, _machine(), _one_element(),
-                     encoder=enc, encoder_config=cfg)
+    cfg = EncoderConfig(
+        enabled=True, tolerance_mm=0.05, action_on_out_of_tolerance="abort", max_retries=2
+    )
+    cal = Calibrator(ctrl, _machine(), _one_element(), encoder=enc, encoder_config=cfg)
     with pytest.raises(ToleranceViolation):
         cal.run()
     assert enc.reads == 3  # attempt 1 + 2 retries = 3 encoder reads
@@ -71,10 +76,10 @@ def test_max_retries_zero_matches_old_behavior():
     ser = SimulatedGrblSerial()
     ctrl = GrblController(ser, wake_delay_seconds=0.0)
     enc = FlakyEncoder(fail_first_n=99)
-    cfg = EncoderConfig(enabled=True, tolerance_mm=0.05,
-                        action_on_out_of_tolerance="abort", max_retries=0)
-    cal = Calibrator(ctrl, _machine(), _one_element(),
-                     encoder=enc, encoder_config=cfg)
+    cfg = EncoderConfig(
+        enabled=True, tolerance_mm=0.05, action_on_out_of_tolerance="abort", max_retries=0
+    )
+    cal = Calibrator(ctrl, _machine(), _one_element(), encoder=enc, encoder_config=cfg)
     with pytest.raises(ToleranceViolation):
         cal.run()
     assert enc.reads == 1  # single attempt, no retry

@@ -55,10 +55,16 @@ class SimulatedEncoder:
       ``90 + squareness_error_deg`` degrees apart
     """
 
-    def __init__(self, noise_std_mm: float = 0.02, drift_x_mm: float = 0.0,
-                 drift_y_mm: float = 0.0, seed: int | None = 42,
-                 scale_x_pct: float = 0.0, scale_y_pct: float = 0.0,
-                 squareness_error_deg: float = 0.0):
+    def __init__(
+        self,
+        noise_std_mm: float = 0.02,
+        drift_x_mm: float = 0.0,
+        drift_y_mm: float = 0.0,
+        seed: int | None = 42,
+        scale_x_pct: float = 0.0,
+        scale_y_pct: float = 0.0,
+        squareness_error_deg: float = 0.0,
+    ):
         self.noise_std = noise_std_mm
         self.drift_x = drift_x_mm
         self.drift_y = drift_y_mm
@@ -71,9 +77,13 @@ class SimulatedEncoder:
         """Where the miscalibrated machine really is when GRBL reports (x, y)."""
         sx = 1.0 + self.scale_x_pct / 100.0
         sy = 1.0 + self.scale_y_pct / 100.0
-        tilt = math.radians(-self.squareness_error_deg)   # Y axis leans toward +X when the angle < 90
-        return (sx * x + sy * y * math.sin(tilt) + self.drift_x,
-                sy * y * math.cos(tilt) + self.drift_y)
+        tilt = math.radians(
+            -self.squareness_error_deg
+        )  # Y axis leans toward +X when the angle < 90
+        return (
+            sx * x + sy * y * math.sin(tilt) + self.drift_x,
+            sy * y * math.cos(tilt) + self.drift_y,
+        )
 
     def read(self, hint_x: float = 0.0, hint_y: float = 0.0) -> EncoderReading:
         tx, ty = self.true_position(hint_x, hint_y)
@@ -98,6 +108,7 @@ class SerialEncoder:
 
     def __init__(self, port: str, baudrate: int = 9600, timeout: float = 2.0):
         import serial  # pyserial — only imported when a real encoder is used
+
         self._ser = serial.Serial(port, baudrate, timeout=timeout)
         logger.info("SerialEncoder attached at %s @ %d", port, baudrate)
 
@@ -156,8 +167,9 @@ class ToleranceCheck:
         return abs(self.delta_x) <= self.tolerance_mm and abs(self.delta_y) <= self.tolerance_mm
 
 
-def check_tolerance(commanded_x: float, commanded_y: float, reading: EncoderReading,
-                    tolerance_mm: float) -> ToleranceCheck:
+def check_tolerance(
+    commanded_x: float, commanded_y: float, reading: EncoderReading, tolerance_mm: float
+) -> ToleranceCheck:
     return ToleranceCheck(
         commanded_x=commanded_x,
         commanded_y=commanded_y,

@@ -293,7 +293,7 @@ class Calibrator:
             if not verify:
                 return grbl_x, grbl_y, None, None, None, attempt
 
-            assert self.encoder is not None  # verify is only true with an encoder
+            assert self.encoder is not None  # noqa: S101  # verify is only true with an encoder
             reading = self.encoder.read(hint_x=grbl_x, hint_y=grbl_y)
             check = check_tolerance(grbl_x, grbl_y, reading, self.encoder_config.tolerance_mm)
             encoder_x, encoder_y, within_tol = reading.x_mm, reading.y_mm, check.within_tolerance

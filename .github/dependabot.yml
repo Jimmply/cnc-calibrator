@@ -1,0 +1,20 @@
+# Weekly update PRs for Python packages and the GitHub Actions used in CI.
+# Security fixes arrive as separate PRs once Dependabot security updates are
+# turned on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      python-packages:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

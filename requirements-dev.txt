@@ -1,6 +1,6 @@
 # Test, lint and type-check tools. The tests need no serial hardware.
 -r requirements.txt
-pytest>=7.4.0
+pytest>=9.0.3
 pytest-cov>=5.0.0
 ruff==0.16.9
 mypy>=1.10.0

@@ -12,5 +12,6 @@ repos:
         exclude: ^results/  # written by scripts/evaluate_error_model.py
       - id: trailing-whitespace
       - id: check-yaml
+      - id: detect-private-key
       - id: check-added-large-files
         args: [--maxkb=1000]

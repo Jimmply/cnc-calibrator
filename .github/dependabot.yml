@@ -5,6 +5,10 @@ version: 2
 updates:
   - package-ecosystem: pip
     directory: /
+    # Raise a minimum version only when it blocks a new release. CI already
+    # installs the newest versions, and security fixes come through pip-audit
+    # and Dependabot security updates.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

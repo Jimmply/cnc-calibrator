@@ -21,7 +21,7 @@ package-dir = { "" = "src" }
 py-modules = ["calibrator", "dry_run", "encoder", "error_model", "grbl", "simulator"]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.0.3", "pytest-cov>=5.0", "ruff==0.16.9", "mypy>=1.10", "pre-commit>=3.7"]
+dev = ["pytest>=9.0.3", "pytest-cov>=5.0", "ruff==0.17.8", "mypy>=1.10", "pre-commit>=3.7"]
 
 # Tool configuration. Install the tools with requirements-dev.txt; see the
 # Development section of the README.
